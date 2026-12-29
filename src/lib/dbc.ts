@@ -1,6 +1,9 @@
 import type { ConfigFacts } from './claims'
 
-const RPC = 'https://api.mainnet-beta.solana.com'
+// PublicNode first: fast + CORS-open for getAccountInfo. api.mainnet-beta rate-limits
+// browser IPs (429) and was swallowed as "not found". It stays as fallback, and is
+// the only one of the two that allows getProgramAccounts (base-mint lookup).
+const RPCS = ['https://solana-rpc.publicnode.com', 'https://api.mainnet-beta.solana.com']
 const KNOWN_QUOTES: Record<string, { decimals: number; symbol: string }> = {
   So11111111111111111111111111111111111111112: { decimals: 9, symbol: 'SOL' },
   EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v: { decimals: 6, symbol: 'USDC' },
@@ -15,27 +18,36 @@ export async function readLaunch(addressInput: string): Promise<ConfigFacts> {
   const [{ createSolanaRpc, address }, { DynamicBondingCurveClient }] = await Promise.all([
     import('@solana/kit'), import('@meteora-ag/dynamic-bonding-curve-sdk'),
   ])
-  const rpc: any = createSolanaRpc(RPC)
-  const client: any = new DynamicBondingCurveClient(rpc)
+  const clients = RPCS.map((u) => { const rpc: any = createSolanaRpc(u); return { rpc, client: new DynamicBondingCurveClient(rpc) as any } })
   const target = address(addr as any)
+  let rpcErrors = 0
+  // Try each RPC; a thrown RPC error is not "not found", keep counting it.
+  const attempt = async (fn: (c: any) => Promise<any>) => {
+    for (const { client } of clients) {
+      try { const r = await fn(client); if (r) return r } catch { rpcErrors++ }
+    }
+    return null
+  }
 
   let pool: any = null, poolAddr: string | undefined, cfg: any = null, cfgAddr: string | undefined
-  // 1) VirtualPool / TransferHookPool
-  try { pool = await client.state.getPool(target); poolAddr = addr } catch { /* try next */ }
-  // 2) PoolConfig / ConfigWithTransferHook
-  if (!pool) { try { cfg = await client.state.getPoolConfig(target); cfgAddr = addr } catch { /* try next */ } }
-  // 3) Base mint -> pool
+  pool = await attempt((c) => c.state.getPool(target)); if (pool) poolAddr = addr
+  if (!pool) { cfg = await attempt((c) => c.state.getPoolConfig(target)); if (cfg) cfgAddr = addr }
   if (!pool && !cfg) {
-    try {
-      const found = await client.state.getPoolByBaseMint(target)
-      if (found) { pool = found.pool ?? found; poolAddr = String(found.address ?? found.poolAddress ?? '') || undefined }
-    } catch { /* fall through */ }
+    const found = await attempt((c) => c.state.getPoolByBaseMint(target))
+    if (found) { pool = found.account ?? found.pool ?? found; poolAddr = String(found.publicKey ?? found.address ?? '') || undefined }
   }
-  if (!pool && !cfg) throw new Error('No Meteora DBC pool, config, or base mint found at that address. Nothing was verified.')
+  if (!pool && !cfg) {
+    if (rpcErrors >= clients.length * 2) throw new Error('Solana RPC did not answer, so nothing was verified. Wait a few seconds and try again.')
+    throw new Error(addr.endsWith('pump')
+      ? 'That is a pump.fun mint, not a Meteora DBC launch. Paste a Meteora DBC pool or config address. Nothing was verified.'
+      : 'No Meteora DBC pool, config, or base mint found at that address. Nothing was verified.')
+  }
   if (pool && !cfg) {
     cfgAddr = String(pool.poolState.config)
-    cfg = await client.state.getPoolConfig(address(cfgAddr as any))
+    cfg = await attempt((c) => c.state.getPoolConfig(address(cfgAddr as any)))
+    if (!cfg) throw new Error('Found the DBC pool but its config did not load. Nothing was verified. Try again.')
   }
+  const rpc = clients[0].rpc
   const ps = pool?.poolState
   const quoteMint = String(cfg.quoteMint)
   const known = KNOWN_QUOTES[quoteMint]
