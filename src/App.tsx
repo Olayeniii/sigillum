@@ -61,11 +61,14 @@ function ReceiptCard({ facts, results, detailed }: { facts: ConfigFacts; results
   return (
     <div className="rounded-[18px] bg-white shadow-[0_50px_110px_-40px_rgba(23,29,39,.40),0_12px_32px_-12px_rgba(23,29,39,.16)] border border-[#171D27]/[.06] overflow-hidden grid grid-cols-1 lg:grid-cols-[260px_1fr]">
       <aside className="bg-[#171D27] text-white p-6">
-        <div className="flex items-center gap-3">
-          <img src="/logo-mark.png" alt="Sigillum seal" className="w-11 h-11 object-contain"/>
-          <div><div className="text-[11px] text-white/45 tracking-[.14em]">{live ? 'DBC POOL' : 'TOKEN'}</div>
-          <div className="font-semibold f-mono text-[14px]">{live ? short(facts.pool) : '$SAMPLE'}</div></div>
-          <span className="ml-auto text-[10px] tracking-[.14em] bg-white/10 rounded-full px-2.5 py-1 text-white/70">{live ? 'LIVE READ' : 'SAMPLE'}</span>
+        <div>
+          <div className="flex items-center justify-between gap-3">
+            <img src="/meteora-logo-on-dark.svg" alt="Meteora" className="h-7 object-contain"/>
+            <span className="text-[10px] tracking-[.14em] bg-white/10 rounded-full px-2.5 py-1 text-white/70">{live ? 'LIVE READ' : 'SAMPLE'}</span>
+          </div>
+          <div className="mt-4 text-[11px] text-white/45 tracking-[.14em]">{live ? 'DBC POOL' : 'TOKEN'}</div>
+          <div className="font-semibold f-mono text-[14px]">{live ? short(facts.pool) : '$SAMPLE'}</div>
+          <p className="mt-2 text-[10.5px] leading-snug text-white/35">Meteora logo from official brand kit. Not endorsed by Meteora.</p>
         </div>
         {[['Pool', short(facts.pool)], ['Config', short(facts.config)], ['Base mint', short(facts.baseMint)], ['Quote mint', facts.quoteSymbol], ['Graduation', facts.isMigrated == null ? 'Unknown' : facts.isMigrated ? 'Migrated' : 'Not graduated']].map(([k, v]) => (
           <div key={k} className="mt-3"><div className="text-[11px] text-white/40 tracking-[.12em]">{k.toUpperCase()}</div><div className="f-mono text-[14px] mt-0.5 text-white/90">{v}</div></div>
