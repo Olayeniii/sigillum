@@ -90,7 +90,10 @@ export default function App() {
   const params = new URLSearchParams(location.search)
   const [screen, setScreen] = useState<Screen>((params.get('s') as Screen) || 'verify')
   const [address, setAddress] = useState(params.get('a') || '')
-  const [input, setInput] = useState<ClaimInput>({ lockedPct: 100, creatorFeePct: 50, migrationQuote: 85 })
+  const [inputText, setInputText] = useState({ lockedPct: '100', creatorFeePct: '50', migrationQuote: '85' })
+  const input: ClaimInput = { lockedPct: Number(inputText.lockedPct) || 0, creatorFeePct: Number(inputText.creatorFeePct) || 0, migrationQuote: Number(inputText.migrationQuote) || 0 }
+  const setInput = (v: ClaimInput) => setInputText({ lockedPct: String(v.lockedPct), creatorFeePct: String(v.creatorFeePct), migrationQuote: String(v.migrationQuote) })
+  const cleanNum = (raw: string) => { let s = raw.replace(/[^0-9.]/g, ''); const dot = s.indexOf('.'); if (dot >= 0) s = s.slice(0, dot + 1) + s.slice(dot + 1).replace(/\./g, ''); if (s.startsWith('.')) s = '0' + s; const [a, b] = s.split('.'); const int = a.replace(/^0+(?=\d)/, ''); return b === undefined ? int : `${int || '0'}.${b}` }
   const [facts, setFacts] = useState<ConfigFacts>(SAMPLE_FACTS)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -103,7 +106,6 @@ export default function App() {
     try {
       const f = await readLaunch(addr)
       setFacts(f)
-      if (f.quoteDecimals != null) setInput(i => ({ ...i, migrationQuote: i.migrationQuote }))
       setScreen('result')
     } catch (e: any) { setError(e?.message || 'Read failed. Nothing was verified.') }
     finally { setBusy(false) }
@@ -149,7 +151,7 @@ export default function App() {
                 <div className="mt-5 grid grid-cols-3 gap-3 text-white">
                   {([['lockedPct', 'Claimed locked %'], ['creatorFeePct', 'Max creator fee %'], ['migrationQuote', 'Graduates at']] as const).map(([k, label]) => (
                     <label key={k} className="text-[11px] tracking-[.08em] text-white/45">{label.toUpperCase()}
-                      <input type="number" min="0" max={k === 'migrationQuote' ? undefined : 100} value={input[k]} onChange={e => setInput({ ...input, [k]: Number(e.target.value) })}
+                      <input type="text" inputMode="decimal" value={inputText[k]} onChange={e => setInputText({ ...inputText, [k]: cleanNum(e.target.value) })}
                         className="mt-1.5 w-full rounded-xl bg-[#10141D] border border-white/10 px-3 h-10 text-white text-[15px] outline-none focus:border-[#B79B68]"/>
                     </label>))}
                 </div>
