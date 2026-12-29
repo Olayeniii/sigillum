@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="520" viewBox="0 0 1400 520" font-family="Arial, Helvetica, sans-serif">
+<rect width="1400" height="520" rx="24" fill="#171D27"/>
+<text x="60" y="64" fill="#B79B68" font-size="20" letter-spacing="4">HOW SIGILLUM READS A LAUNCH</text>
+<text x="60" y="108" fill="#F3F0E8" font-size="38" font-weight="700">Claim in. Config read. Receipt out.</text>
+<g font-size="22">
+<rect x="60" y="170" width="260" height="190" rx="18" fill="#F3F0E8"/>
+<text x="90" y="220" fill="#171D27" font-weight="700">1. Claim</text>
+<text x="90" y="262" fill="#444" font-size="19">Pool, config, or</text><text x="90" y="290" fill="#444" font-size="19">token address plus</text><text x="90" y="318" fill="#444" font-size="19">fixed claim values</text>
+<path d="M330 265 H410" stroke="#B79B68" stroke-width="4"/><path d="M398 252 L416 265 L398 278" fill="#B79B68"/>
+<rect x="430" y="170" width="300" height="190" rx="18" fill="#232B38" stroke="#B79B68"/>
+<text x="460" y="220" fill="#F3F0E8" font-weight="700">2. Config read</text>
+<text x="460" y="262" fill="#C9CED8" font-size="19">Official Meteora DBC SDK</text><text x="460" y="290" fill="#C9CED8" font-size="19">Public Solana RPC, read-only</text><text x="460" y="318" fill="#C9CED8" font-size="19">No wallet. No keys.</text>
+<path d="M740 265 H820" stroke="#B79B68" stroke-width="4"/><path d="M808 252 L826 265 L808 278" fill="#B79B68"/>
+<rect x="840" y="170" width="240" height="190" rx="18" fill="#232B38" stroke="#87909D"/>
+<text x="870" y="220" fill="#F3F0E8" font-weight="700">3. Verdicts</text>
+<text x="870" y="262" fill="#83A58C" font-size="20">TRUE</text><text x="870" y="292" fill="#D66A60" font-size="20">FALSE</text><text x="870" y="322" fill="#87909D" font-size="20">UNKNOWN</text>
+<path d="M1090 265 H1160" stroke="#B79B68" stroke-width="4"/><path d="M1148 252 L1166 265 L1148 278" fill="#B79B68"/>
+<rect x="1180" y="170" width="160" height="190" rx="18" fill="#B79B68"/>
+<text x="1205" y="220" fill="#171D27" font-weight="700">Receipt</text>
+<text x="1205" y="262" fill="#171D27" font-size="18">Shareable</text><text x="1205" y="290" fill="#171D27" font-size="18">Copy / JSON</text><text x="1205" y="318" fill="#171D27" font-size="18">Print / PDF</text>
+</g>
+<text x="60" y="430" fill="#87909D" font-size="20">A failed read issues no verdict. Anything not in config stays UNKNOWN. Verified claim is not a safe token.</text>
+<text x="60" y="470" fill="#F3F0E8" font-size="20">The Shortfall: solid is config, outline is claim, the empty space is the shortfall.</text>
+</svg>
