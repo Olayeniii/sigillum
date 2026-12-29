@@ -1,0 +1,239 @@
+import { useEffect, useMemo, useState } from 'react'
+import { motion } from 'motion/react'
+import { ArrowRight, Check, X, HelpCircle, Link2, ShieldCheck, Copy, Download, Printer, Loader2, AlertTriangle, ExternalLink } from 'lucide-react'
+import { evaluateClaims, SAMPLE_FACTS, REAL_EXAMPLE_POOL, type ClaimInput, type ClaimResult, type ConfigFacts, type Verdict } from './lib/claims'
+import { readLaunch } from './lib/dbc'
+
+type Screen = 'verify' | 'result' | 'receipt' | 'methodology'
+const vc = (v: Verdict) => v === 'TRUE' ? '#668A73' : v === 'FALSE' ? '#C2543F' : '#87909D'
+const VIcon = ({ v }: { v: Verdict }) => v === 'TRUE' ? <Check size={13} strokeWidth={3}/> : v === 'FALSE' ? <X size={13} strokeWidth={3}/> : <HelpCircle size={13} strokeWidth={2.5}/>
+const fade = (d = 0) => ({ initial: { opacity: 0, y: 16 }, animate: { opacity: 1, y: 0 }, transition: { duration: .65, delay: d, ease: [0.22, 1, 0.36, 1] as any } })
+const short = (a?: string) => a ? `${a.slice(0, 4)}…${a.slice(-4)}` : '—'
+
+function Shortfall({ r }: { r: ClaimResult }) {
+  if (!r.bar) return null
+  const { solidPct, claimedPct, solidLabel, shortLabel } = r.bar
+  const falls = r.verdict === 'FALSE'
+  return (
+    <section aria-label="Liquidity claim shortfall" className="relative bg-[#EDEEF6]">
+      <div className="max-w-[1180px] mx-auto px-6 lg:px-10 pt-5 pb-2 flex items-baseline justify-between gap-4">
+        <p className="text-[11px] font-semibold tracking-[.18em] text-[#171D27]/55">“{r.claim.toUpperCase()}”</p>
+        <p className="f-mono text-[11px] text-[#171D27]/45 hidden sm:block">claim → config</p>
+      </div>
+      <div className="relative h-[64px] lg:h-[72px]">
+        <motion.div initial={{ scaleX: 0 }} animate={{ scaleX: claimedPct / 100 }} transition={{ duration: 1.1, delay: .3, ease: [0.22, 1, 0.36, 1] }}
+          className="absolute inset-0 origin-left border-y-[1.5px] border-r-[3px] border-[#171D27]/70 bg-white/40" />
+        <motion.div initial={{ width: 0 }} animate={{ width: `${solidPct}%` }} transition={{ duration: .55, delay: .55, ease: [0.65, 0, 0.35, 1] }}
+          className="absolute left-0 top-0 bottom-0 bg-[#171D27] overflow-hidden">
+          <span className="absolute inset-0 hidden md:grid place-items-center text-[#F3F0E8] text-[13px] font-bold tracking-[.08em] whitespace-nowrap">{solidLabel}</span>
+        </motion.div>
+        {falls && <motion.div {...fade(1.1)} className="absolute inset-y-0 flex items-center" style={{ left: `calc(${solidPct}% + 22px)` }}>
+          <p className="leading-tight"><span className="block text-[17px] sm:text-[19px] lg:text-[22px] font-semibold text-[#C2543F]">{shortLabel}</span>
+          <span className="block text-[12.5px] text-[#171D27]/55 mt-0.5">potentially withdrawable<span className="hidden sm:inline"> after graduation</span></span></p>
+        </motion.div>}
+        <motion.div {...fade(1.25)} className="absolute inset-y-0 flex items-center pr-4 lg:pr-6" style={{ left: `calc(${claimedPct}% - 76px)` }}>
+          <span className="f-mono text-[11px] font-semibold tracking-[.14em] text-[#171D27]/70 text-right leading-tight">{claimedPct}%<span className="block font-normal text-[#171D27]/45">CLAIMED</span></span>
+        </motion.div>
+      </div>
+      <div className="max-w-[1180px] mx-auto px-6 lg:px-10 pt-2 pb-4 flex justify-between text-[12px] text-[#171D27]/50">
+        <span className="md:hidden font-semibold text-[#171D27]">{solidLabel.toLowerCase()}</span>
+        <span className="hidden md:block">Solid is config. Outline is claim.</span><span>The empty space is the shortfall.</span>
+      </div>
+    </section>
+  )
+}
+
+function ClaimRows({ results, detailed }: { results: ClaimResult[]; detailed?: boolean }) {
+  return <div className="divide-y divide-[#171D27]/[.07]">{results.map(r => (
+    <div key={r.id} className="py-3">
+      <div className="flex items-center gap-5">
+        <div className="w-[170px] sm:w-[240px] lg:w-[320px] font-medium text-[15px]">“{r.claim}”</div>
+        <div className="flex-1 text-[13.5px] text-[#171D27]/55 hidden sm:block">{r.config}</div>
+        <span className="ml-auto flex items-center gap-1.5 text-[12px] font-semibold tracking-[.12em]" style={{ color: vc(r.verdict) }}><VIcon v={r.verdict}/>{r.verdict}</span>
+      </div>
+      <p className="sm:hidden text-[13px] text-[#171D27]/55 mt-1">{r.config}</p>
+      {detailed && <p className="text-[13px] text-[#171D27]/50 mt-1 max-w-[720px]">{r.why}</p>}
+    </div>))}</div>
+}
+
+function ReceiptCard({ facts, results, detailed }: { facts: ConfigFacts; results: ClaimResult[]; detailed?: boolean }) {
+  const live = facts.source === 'live'
+  return (
+    <div className="rounded-[18px] bg-white shadow-[0_50px_110px_-40px_rgba(23,29,39,.40),0_12px_32px_-12px_rgba(23,29,39,.16)] border border-[#171D27]/[.06] overflow-hidden grid grid-cols-1 lg:grid-cols-[260px_1fr]">
+      <aside className="bg-[#171D27] text-white p-6">
+        <div className="flex items-center gap-3">
+          <img src="/logo-mark.png" alt="Sigillum seal" className="w-11 h-11 object-contain"/>
+          <div><div className="text-[11px] text-white/45 tracking-[.14em]">{live ? 'DBC POOL' : 'TOKEN'}</div>
+          <div className="font-semibold f-mono text-[14px]">{live ? short(facts.pool) : '$SAMPLE'}</div></div>
+          <span className="ml-auto text-[10px] tracking-[.14em] bg-white/10 rounded-full px-2.5 py-1 text-white/70">{live ? 'LIVE READ' : 'SAMPLE'}</span>
+        </div>
+        {[['Pool', short(facts.pool)], ['Config', short(facts.config)], ['Base mint', short(facts.baseMint)], ['Quote mint', facts.quoteSymbol], ['Graduation', facts.isMigrated == null ? 'Unknown' : facts.isMigrated ? 'Migrated' : 'Not graduated']].map(([k, v]) => (
+          <div key={k} className="mt-3"><div className="text-[11px] text-white/40 tracking-[.12em]">{k.toUpperCase()}</div><div className="f-mono text-[14px] mt-0.5 text-white/90">{v}</div></div>
+        ))}
+      </aside>
+      <div className="p-6">
+        <div className="flex items-baseline justify-between gap-4">
+          <h2 className="text-[24px] font-semibold tracking-[-0.01em]">{results.length} claims checked</h2>
+          <span className="text-[12.5px] text-[#171D27]/45 text-right">{live ? `Read ${facts.readAt.slice(0, 19).replace('T', ' ')} UTC${facts.slot ? ` · slot ${facts.slot}` : ''}` : 'Sample receipt · mockup, not a live read'}</span>
+        </div>
+        <ClaimRows results={results} detailed={detailed}/>
+        <p className="mt-4 text-[12.5px] text-[#171D27]/45 flex items-center gap-2"><AlertTriangle size={14} className="text-[#B79B68]"/>A verified claim is not a safe token. Unknown stays unknown.</p>
+      </div>
+    </div>
+  )
+}
+
+export default function App() {
+  const params = new URLSearchParams(location.search)
+  const [screen, setScreen] = useState<Screen>((params.get('s') as Screen) || 'verify')
+  const [address, setAddress] = useState(params.get('a') || '')
+  const [input, setInput] = useState<ClaimInput>({ lockedPct: 100, creatorFeePct: 50, migrationQuote: 85 })
+  const [facts, setFacts] = useState<ConfigFacts>(SAMPLE_FACTS)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [copied, setCopied] = useState(false)
+  const results = useMemo(() => evaluateClaims(facts, input), [facts, input])
+  const lockedResult = results[0]
+
+  async function verify(addr = address) {
+    setBusy(true); setError('')
+    try {
+      const f = await readLaunch(addr)
+      setFacts(f)
+      if (f.quoteDecimals != null) setInput(i => ({ ...i, migrationQuote: i.migrationQuote }))
+      setScreen('result')
+    } catch (e: any) { setError(e?.message || 'Read failed. Nothing was verified.') }
+    finally { setBusy(false) }
+  }
+  useEffect(() => { if (params.get('demo') === 'real') { setAddress(REAL_EXAMPLE_POOL); verify(REAL_EXAMPLE_POOL) } }, [])
+  const nav = (s: Screen, label: string) => <button onClick={() => setScreen(s)} className={`hidden md:block text-[13.5px] ${screen === s ? 'text-white' : 'text-white/60 hover:text-white'}`}>{label}</button>
+
+  return (
+    <div className="min-h-screen overflow-x-hidden bg-[#F3F0E8] text-[#171D27]">
+      <div className="relative bg-[#171D27] grain overflow-hidden">
+        <div className="absolute inset-0" style={{ background: 'radial-gradient(1100px 520px at 78% -18%, rgba(183,155,104,.28), transparent 62%), radial-gradient(800px 480px at 8% 118%, rgba(135,144,157,.22), transparent 60%), linear-gradient(180deg,#1D2431 0%,#171D27 78%)' }} />
+        <svg className="absolute bottom-0 left-0 w-full opacity-[.30]" height="240" viewBox="0 0 1440 300" preserveAspectRatio="none">
+          {[0,1,2,3,4].map(i => <path key={i} d={`M0 ${250-i*38} C 300 ${190-i*30}, 520 ${285-i*26}, 820 ${215-i*32} S 1280 ${150-i*24}, 1440 ${205-i*28} L1440 300 L0 300 Z`} fill={i%2 ? 'rgba(183,155,104,.10)' : 'rgba(243,240,232,.05)'} />)}
+        </svg>
+        <header className="relative z-10 flex justify-center px-4 pt-6">
+          <nav aria-label="Primary" className="flex items-center gap-5 sm:gap-7 rounded-full border border-white/12 bg-white/[.05] backdrop-blur-md pl-4 pr-2 py-2 shadow-[0_18px_50px_-20px_rgba(0,0,0,.8)]">
+            <button onClick={() => setScreen('verify')} className="flex items-center gap-2.5"><img src="/logo-mark.png" alt="" className="w-8 h-8 object-contain"/><span className="text-white font-semibold tracking-[.18em] text-[13px]">SIGILLUM</span></button>
+            {nav('verify', 'Verify')}{nav('result', 'Result')}{nav('receipt', 'Receipts')}{nav('methodology', 'Methodology')}
+            <button onClick={() => setScreen('verify')} className="rounded-full bg-[#B79B68] text-[#171D27] text-[13.5px] font-semibold px-5 h-10 hover:bg-[#c8ab7a]">Verify launch</button>
+          </nav>
+        </header>
+
+        {screen === 'verify' && (
+          <div className="relative z-10 max-w-[1180px] mx-auto px-6 lg:px-10 pt-10 lg:pt-14 pb-12 grid grid-cols-1 lg:grid-cols-[1.05fr_.95fr] gap-9 lg:gap-16">
+            <motion.div {...fade()}>
+              <p className="text-[#B79B68] text-[13px] font-medium tracking-[.18em]">LAUNCH CLAIM RECEIPTS · METEORA DBC</p>
+              <h1 className="mt-4 text-white text-[42px] lg:text-[62px] leading-[1.04] font-medium tracking-[-0.02em]">Claims are easy<br/>to make.<br/><span className="f-serif italic font-normal text-[#B79B68]">Verify them.</span></h1>
+              <p className="mt-5 text-[#C9CBD2] text-[17px] leading-[1.55] max-w-[470px]">Paste a launch. Sigillum reads the actual on-chain configuration and receipts every claim: true, false, or unknown.</p>
+              <p className="mt-4 f-serif italic text-white/50">Verify Claims. Build Trust.</p>
+            </motion.div>
+            <motion.div {...fade(.12)} className="lg:pt-8">
+              <form onSubmit={e => { e.preventDefault(); verify() }} className="rounded-[20px] bg-white/[.06] border border-white/10 backdrop-blur-md p-6 shadow-[0_30px_80px_-30px_rgba(0,0,0,.8)]">
+                <label htmlFor="addr" className="text-[12px] tracking-[.16em] text-white/50 font-medium">POOL, CONFIG, OR TOKEN ADDRESS</label>
+                <div className="mt-3 flex gap-2.5">
+                  <div className="flex-1 min-w-0 flex items-center gap-2.5 rounded-full bg-[#10141D] border border-white/10 px-5 h-[52px]">
+                    <Link2 size={16} className="text-white/40 shrink-0"/>
+                    <input id="addr" value={address} onChange={e => setAddress(e.target.value)} placeholder="Paste launch address…" className="bg-transparent outline-none text-white text-[15px] w-full placeholder:text-white/35"/>
+                  </div>
+                  <button disabled={busy || !address.trim()} className="rounded-full bg-[#B79B68] disabled:opacity-50 text-[#171D27] px-6 h-[52px] font-semibold flex items-center gap-2 shrink-0">
+                    {busy ? <Loader2 size={17} className="animate-spin"/> : <>Verify <ArrowRight size={17}/></>}
+                  </button>
+                </div>
+                <div className="mt-5 grid grid-cols-3 gap-3 text-white">
+                  {([['lockedPct', 'Claimed locked %'], ['creatorFeePct', 'Max creator fee %'], ['migrationQuote', 'Graduates at']] as const).map(([k, label]) => (
+                    <label key={k} className="text-[11px] tracking-[.08em] text-white/45">{label.toUpperCase()}
+                      <input type="number" min="0" max={k === 'migrationQuote' ? undefined : 100} value={input[k]} onChange={e => setInput({ ...input, [k]: Number(e.target.value) })}
+                        className="mt-1.5 w-full rounded-xl bg-[#10141D] border border-white/10 px-3 h-10 text-white text-[15px] outline-none focus:border-[#B79B68]"/>
+                    </label>))}
+                </div>
+                {error && <p role="alert" className="mt-4 text-[13.5px] text-[#E8A49A] flex gap-2"><AlertTriangle size={16}/>{error} No verdict was issued.</p>}
+                <p className="mt-4 text-[13px] text-white/45 flex items-center gap-2"><ShieldCheck size={15} className="text-[#B79B68]"/>Read-only verification. No wallet connection required.</p>
+                <button type="button" onClick={() => { setAddress(REAL_EXAMPLE_POOL); setInput({ lockedPct: 100, creatorFeePct: 50, migrationQuote: 12 }); verify(REAL_EXAMPLE_POOL) }}
+                  className="mt-3 text-[13px] text-[#B79B68] underline underline-offset-4 hover:text-[#d3ba8a]">Try a real mainnet DBC pool</button>
+                <div className="mt-6 pt-5 border-t border-white/10 flex items-center justify-between text-[12px] tracking-[.18em] text-white/50">
+                  <span>CLAIM</span><span className="h-px flex-1 mx-4 bg-white/15"/><span>CONFIG</span><span className="h-px flex-1 mx-4 bg-white/15"/><span className="text-white">RECEIPT</span>
+                </div>
+              </form>
+            </motion.div>
+          </div>
+        )}
+        {screen !== 'verify' && (
+          <div className="relative z-10 max-w-[1180px] mx-auto px-6 lg:px-10 pt-10 pb-10">
+            <p className="text-[#B79B68] text-[13px] font-medium tracking-[.18em]">{screen.toUpperCase()}</p>
+            <h1 className="mt-3 text-white text-[38px] lg:text-[52px] leading-[1.05] font-medium tracking-[-0.02em]">
+              {screen === 'result' ? 'Claim versus config.' : screen === 'receipt' ? 'The receipt.' : 'How a verdict is earned.'}
+            </h1>
+            <p className="mt-3 text-[#C9CBD2] text-[16px] max-w-[640px]">{screen === 'methodology'
+              ? 'Fixed claims only. Every verdict names the config field behind it. Anything not in config is unknown.'
+              : facts.source === 'live' ? 'Live mainnet read. A verified claim is not a safe token.' : 'Sample receipt below. Paste a real launch to replace it with a live read.'}</p>
+          </div>
+        )}
+      </div>
+
+      {(screen === 'verify' || screen === 'result') && <Shortfall r={lockedResult}/>}
+
+      <main className="max-w-[1180px] mx-auto px-6 lg:px-10 py-8 pb-14">
+        {(screen === 'verify' || screen === 'result') && (
+          <motion.div {...fade(.2)}><ReceiptCard facts={facts} results={results} detailed={screen === 'result'}/>
+            {screen === 'result' && <div className="no-print mt-6 flex flex-wrap gap-3">
+              <button onClick={() => setScreen('receipt')} className="rounded-full bg-[#171D27] text-white px-6 h-11 font-medium flex items-center gap-2">Open shareable receipt <ArrowRight size={16}/></button>
+              <button onClick={() => setScreen('verify')} className="rounded-full border border-[#171D27]/20 px-6 h-11 font-medium">Verify another launch</button>
+            </div>}
+          </motion.div>
+        )}
+        {screen === 'receipt' && (
+          <motion.div {...fade()} className="relative mx-auto max-w-[860px] bg-[#FBF8F1] border border-[#B79B68]/50 shadow-[0_40px_90px_-35px_rgba(23,29,39,.35)] p-7 sm:p-10 overflow-hidden">
+            <div className="absolute inset-3 border border-[#B79B68]/40 pointer-events-none"/>
+            <img src="/logo-mark.png" alt="" className="absolute -right-10 -bottom-10 w-64 opacity-[.07] pointer-events-none"/>
+            <div className="relative">
+              <div className="flex items-start justify-between gap-4">
+                <img src="/logo-lockup.png" alt="Sigillum" className="h-12 sm:h-14 object-contain"/>
+                <div className="text-right"><p className="text-[11px] tracking-[.18em] text-[#171D27]/50">VERIFICATION RECEIPT</p>
+                <p className="f-mono text-[12px] mt-1">{facts.source === 'live' ? `SIG-${short(facts.config)}` : 'SAMPLE RECEIPT'}</p></div>
+              </div>
+              <h2 className="f-serif text-[34px] mt-8">Launch Claim Receipt</h2>
+              <p className="text-[#171D27]/60 mt-1">Declared claims against the actual Meteora DBC configuration.</p>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mt-7 text-[13px]">
+                {[['Pool', short(facts.pool)], ['Config', short(facts.config)], ['Base mint', short(facts.baseMint)], ['Read', facts.source === 'live' ? facts.readAt.slice(0, 10) : 'Sample']].map(([k, v]) => (
+                  <div key={k}><p className="text-[11px] tracking-[.14em] text-[#171D27]/45">{k.toUpperCase()}</p><p className="f-mono mt-1">{v}</p></div>))}
+              </div>
+              <div className="mt-6"><ClaimRows results={results} detailed/></div>
+              <p className="mt-6 text-[13px] text-[#171D27]/55 flex gap-2"><AlertTriangle size={15} className="text-[#B79B68] shrink-0"/>This receipt reflects the configuration at read time. Verified claim ≠ safe token. Unknown stays unknown.</p>
+              <div className="no-print mt-7 flex flex-wrap gap-3">
+                <button onClick={() => { navigator.clipboard?.writeText(location.href); setCopied(true) }} className="rounded-full border border-[#171D27]/20 px-5 h-10 flex items-center gap-2 text-[14px]"><Copy size={15}/>{copied ? 'Copied' : 'Copy link'}</button>
+                <button onClick={() => { const b = new Blob([JSON.stringify({ facts, results }, null, 2)], { type: 'application/json' }); const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = 'sigillum-receipt.json'; a.click() }}
+                  className="rounded-full border border-[#171D27]/20 px-5 h-10 flex items-center gap-2 text-[14px]"><Download size={15}/>Download JSON</button>
+                <button onClick={() => window.print()} className="rounded-full bg-[#171D27] text-white px-5 h-10 flex items-center gap-2 text-[14px]"><Printer size={15}/>Print / PDF</button>
+              </div>
+            </div>
+          </motion.div>
+        )}
+        {screen === 'methodology' && (
+          <div className="grid lg:grid-cols-2 gap-6">
+            {[
+              ['Locked liquidity', 'partner/creator permanent-locked % + initialized liquidity vesting %. Claimable % is shown, never hidden. Protocol minimum locked is 10%, so “locked” can mean 90% withdrawable.'],
+              ['Creator fee', 'creator_trading_fee_percentage: creator share of bonding-curve trading fees. Not the trading fee itself.'],
+              ['Fee decay', 'pool_fees.base_fee scheduler mode and factors. Zero factors means a constant fee. Rate-limiter mode is deprecated and is never relabelled as decay.'],
+              ['Token authority', 'token_update_authority. Immutable (1) is TRUE for mint revoked. Mint-retained modes (3, 4) are FALSE. Update-only modes are UNKNOWN.'],
+              ['Migration threshold', 'migration_quote_threshold, converted only for known quote mints (SOL, USDC). Unknown decimals stay UNKNOWN.'],
+              ['Everything else', 'Team intent, future sells, safety: not in config. UNKNOWN. A failed RPC read issues no verdict at all.'],
+            ].map(([t, d]) => (
+              <article key={t} className="bg-white rounded-[16px] border border-[#171D27]/[.07] p-6 shadow-[0_12px_32px_-16px_rgba(23,29,39,.18)]">
+                <h3 className="font-semibold text-[18px]">{t}</h3><p className="mt-2 text-[14.5px] leading-[1.6] text-[#171D27]/60">{d}</p>
+              </article>))}
+            <p className="lg:col-span-2 text-[13.5px] text-[#171D27]/55">Reads use the official Meteora DBC SDK against a public Solana RPC, read-only.
+              <a className="underline underline-offset-4 ml-1 inline-flex items-center gap-1" href="https://docs.meteora.ag/developer-guides/dbc/program/accounts" target="_blank" rel="noreferrer">DBC account docs <ExternalLink size={13}/></a></p>
+          </div>
+        )}
+        <footer className="flex flex-wrap gap-2 justify-between items-center pt-10 text-[12.5px] text-[#171D27]/55">
+          <span><span className="font-semibold text-[#171D27]">The Shortfall.</span> The bar that doesn’t reach.</span>
+          <span className="f-mono">unknown stays unknown</span>
+        </footer>
+      </main>
+    </div>
+  )
+}
