@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { motion } from 'motion/react'
-import { ArrowRight, Check, X, HelpCircle, Link2, ShieldCheck, Copy, Download, Printer, Loader2, AlertTriangle, ExternalLink, Wallet, Rocket } from 'lucide-react'
+import { ArrowRight, Check, X, HelpCircle, Link2, ShieldCheck, Copy, Download, Printer, Loader2, AlertTriangle, ExternalLink, Wallet, Rocket, ChevronRight, RefreshCw } from 'lucide-react'
 import { evaluateClaims, SAMPLE_FACTS, REAL_EXAMPLE_POOL, type ClaimInput, type ClaimResult, type ConfigFacts, type Verdict } from './lib/claims'
 import { readLaunch } from './lib/dbc'
 import { LAUNCH_DEFAULTS, validateLaunchInput, launchClaims, detectWallets, waitForWallets, prepareLaunch, signAndSendLaunch, type LaunchInput, type LaunchWallet, type PreparedLaunch } from './lib/launch'
@@ -95,6 +95,9 @@ function LaunchScreen({ onLaunched }: { onLaunched: (pool: string, claims: Claim
   const [form, setForm] = useState<LaunchInput>(LAUNCH_DEFAULTS)
   const [wallet, setWallet] = useState<LaunchWallet | null>(null)
   const [wallets, setWallets] = useState<LaunchWallet[]>([])
+  const [walletOpen, setWalletOpen] = useState(false)
+  const [connectingName, setConnectingName] = useState('')
+  const [checkingWallets, setCheckingWallets] = useState(false)
   const [walletAddr, setWalletAddr] = useState('')
   const [prepared, setPrepared] = useState<PreparedLaunch | null>(null)
   const [stage, setStage] = useState<'idle' | 'connecting' | 'simulating' | 'signing' | 'done'>('idle')
@@ -110,17 +113,23 @@ function LaunchScreen({ onLaunched }: { onLaunched: (pool: string, claims: Claim
     const t = setInterval(() => setWallets(detectWallets()), 1000)
     const stop = setTimeout(() => clearInterval(t), 10000)
     return () => { clearInterval(t); clearTimeout(stop) }
-  }, [])
-  async function connect(w?: LaunchWallet) {
-    setError(''); setStage('connecting')
+  }, [walletOpen])
+  useEffect(() => {
+    if (!walletOpen) return
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && stage !== 'connecting') setWalletOpen(false) }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [walletOpen, stage])
+  async function openWalletPicker() {
+    setError(''); setWalletOpen(true); setCheckingWallets(true)
+    try { setWallets(await waitForWallets()) } finally { setCheckingWallets(false) }
+  }
+  async function connect(w: LaunchWallet) {
+    setError(''); setStage('connecting'); setConnectingName(w.name)
     try {
-      const found = w ? [w] : await waitForWallets()
-      setWallets(found.length ? found : wallets)
-      if (!found.length) throw new Error('No Solana wallet found in this browser. Open this page inside your wallet app browser (Jupiter, Phantom, Solflare), or install a Solana wallet extension, then reload.')
-      const chosen = found[0]
-      setWalletAddr(await chosen.connect()); setWallet(chosen)
+      setWalletAddr(await w.connect()); setWallet(w); setPrepared(null); setWalletOpen(false)
     } catch (e: any) { setError(e?.message || 'Wallet connection was declined.') }
-    finally { setStage('idle') }
+    finally { setStage('idle'); setConnectingName('') }
   }
   async function simulate() {
     if (!walletAddr || errors.length) return
@@ -189,20 +198,17 @@ function LaunchScreen({ onLaunched }: { onLaunched: (pool: string, claims: Claim
           <div className="mt-5 flex flex-wrap gap-3">
             {!walletAddr
               ? <div className="w-full">
-                  <p className="text-[11px] tracking-[.14em] text-white/45 mb-2.5">{wallets.length ? 'CONNECT A SOLANA WALLET' : 'SOLANA WALLET'}</p>
-                  {wallets.length
-                    ? <div className="flex flex-wrap gap-2.5">{wallets.map(w => (
-                        <button key={w.name} onClick={() => connect(w)} disabled={stage !== 'idle'}
-                          className="rounded-full border border-white/20 hover:border-[#B79B68] disabled:opacity-50 text-white px-5 h-[52px] font-semibold flex items-center gap-2.5">
-                          {w.icon ? <img src={w.icon} alt="" className="w-6 h-6 rounded-md object-contain"/> : <Wallet size={17} className="text-[#B79B68]"/>}
-                          {stage === 'connecting' ? <Loader2 size={16} className="animate-spin"/> : null}{w.name}
-                        </button>))}</div>
-                    : <button onClick={() => connect()} disabled={stage !== 'idle'} className="rounded-full bg-[#B79B68] disabled:opacity-50 text-[#171D27] px-6 h-[52px] font-semibold flex items-center gap-2">
-                        {stage === 'connecting' ? <Loader2 size={17} className="animate-spin"/> : <Wallet size={17}/>}Connect wallet</button>}
-                  <p className="mt-2.5 text-[12.5px] text-white/40">Jupiter, Phantom, Solflare, Backpack, Glow and other Solana wallets are detected automatically. On phone, open this page inside your wallet app browser.</p>
+                  <button onClick={openWalletPicker} disabled={stage !== 'idle'}
+                    className="w-full sm:w-auto rounded-full bg-[#B79B68] hover:bg-[#c8ab7a] disabled:opacity-50 text-[#171D27] px-7 h-[52px] font-semibold flex items-center justify-center gap-2.5 shadow-[0_16px_36px_-14px_rgba(183,155,104,.75)]">
+                    <Wallet size={18}/>Connect Wallet
+                  </button>
+                  <p className="mt-2.5 text-[12.5px] text-white/40">Jupiter, Phantom, Solflare, Backpack, Glow and other Solana wallets. On phone, open this page inside your wallet app browser.</p>
                 </div>
               : <>
-                  <span className="rounded-full border border-white/15 text-white/70 px-4 h-[52px] flex items-center gap-2 text-[13.5px]"><Wallet size={15}/>{wallet?.name} {short(walletAddr)}</span>
+                  <button onClick={openWalletPicker} title="Change wallet" className="rounded-full border border-white/15 hover:border-[#B79B68]/70 text-white/75 px-4 h-[52px] flex items-center gap-2 text-[13.5px]">
+                    {wallet?.icon ? <img src={wallet.icon} alt="" className="w-5 h-5 rounded-md object-contain"/> : <Wallet size={15}/>}
+                    {wallet?.name} {short(walletAddr)}<span className="text-[#B79B68] font-medium">Change</span>
+                  </button>
                   {!prepared
                     ? <button onClick={simulate} disabled={stage !== 'idle' || errors.length > 0} className="rounded-full bg-[#B79B68] disabled:opacity-50 text-[#171D27] px-6 h-[52px] font-semibold flex items-center gap-2">
                         {stage === 'simulating' ? <Loader2 size={17} className="animate-spin"/> : <ShieldCheck size={17}/>}Simulate launch</button>
@@ -213,6 +219,71 @@ function LaunchScreen({ onLaunched }: { onLaunched: (pool: string, claims: Claim
           <p className="mt-4 text-[12.5px] text-white/40">No wallet connected, nothing can be signed. Simulation sends nothing and spends nothing.</p>
         </div>
       </motion.div>
+      {walletOpen && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-6" role="dialog" aria-modal="true" aria-label="Connect wallet">
+          <motion.button aria-label="Close wallet picker" initial={{ opacity: 0 }} animate={{ opacity: 1 }} onClick={() => stage !== 'connecting' && setWalletOpen(false)}
+            className="absolute inset-0 bg-[#0D1119]/72 backdrop-blur-[6px] cursor-default"/>
+          <motion.div initial={{ opacity: 0, y: 28, scale: .985 }} animate={{ opacity: 1, y: 0, scale: 1 }} transition={{ duration: .38, ease: [0.22, 1, 0.36, 1] }}
+            className="relative w-full sm:max-w-[430px] max-h-[88vh] overflow-y-auto rounded-t-[24px] sm:rounded-[24px] bg-[#171D27] border border-[#B79B68]/35 shadow-[0_50px_120px_-30px_rgba(0,0,0,.9)]">
+            <div className="h-[3px] bg-gradient-to-r from-transparent via-[#B79B68] to-transparent"/>
+            <div className="p-6 sm:p-7">
+              <div className="flex items-start justify-between gap-4">
+                <div className="flex items-center gap-3.5">
+                  <img src="/logo-mark.png" alt="" className="w-11 h-11 object-contain"/>
+                  <div>
+                    <h2 className="f-serif text-white text-[26px] leading-none font-medium">Connect wallet</h2>
+                    <p className="mt-1.5 text-[11px] tracking-[.14em] text-white/45 whitespace-nowrap">SOLANA MAINNET · KEYS STAY YOURS</p>
+                  </div>
+                </div>
+                <button autoFocus onClick={() => stage !== 'connecting' && setWalletOpen(false)} aria-label="Close"
+                  className="shrink-0 w-9 h-9 rounded-full border border-white/15 text-white/65 hover:text-white hover:border-[#B79B68]/70 grid place-items-center">
+                  <X size={16}/>
+                </button>
+              </div>
+              {error && <p role="alert" className="mt-5 rounded-xl border border-[#D66A60]/40 bg-[#D66A60]/[.08] px-4 py-3 text-[13.5px] text-[#F0C9C2] flex gap-2"><AlertTriangle size={16} className="shrink-0 mt-0.5"/>{error}</p>}
+              {wallets.length ? (
+                <div className="mt-6 space-y-2.5">
+                  {wallets.map(w => {
+                    const connecting = connectingName === w.name
+                    const current = walletAddr && wallet?.name === w.name
+                    return (
+                      <button key={w.name} onClick={() => connect(w)} disabled={stage === 'connecting'}
+                        className="group w-full flex items-center gap-4 rounded-[16px] border border-white/10 bg-white/[.045] hover:bg-white/[.08] hover:border-[#B79B68]/65 disabled:opacity-55 px-4 py-3.5 text-left transition-colors">
+                        <span className="w-11 h-11 shrink-0 rounded-[12px] bg-[#10141D] border border-white/10 grid place-items-center overflow-hidden">
+                          {w.icon ? <img src={w.icon} alt="" className="w-8 h-8 object-contain"/> : <Wallet size={19} className="text-[#B79B68]"/>}
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-white font-semibold text-[16px] leading-tight truncate">{w.name}</span>
+                          <span className="mt-1 flex items-center gap-1.5 text-[12px] text-[#9DBFA8]">
+                            <span className="w-1.5 h-1.5 rounded-full bg-[#668A73]"/>{current ? `Connected ${short(walletAddr)}` : 'Detected'}
+                          </span>
+                        </span>
+                        {connecting ? <Loader2 size={18} className="animate-spin text-[#B79B68] shrink-0"/>
+                          : <ChevronRight size={18} className="text-white/35 group-hover:text-[#B79B68] shrink-0"/>}
+                      </button>)
+                  })}
+                </div>
+              ) : (
+                <div className="mt-6 rounded-[16px] border border-white/10 bg-white/[.045] px-5 py-6 text-center">
+                  <span className="mx-auto w-14 h-14 rounded-full border border-[#B79B68]/45 bg-[#B79B68]/10 grid place-items-center">
+                    {checkingWallets ? <Loader2 size={22} className="animate-spin text-[#B79B68]"/> : <Wallet size={22} className="text-[#B79B68]"/>}
+                  </span>
+                  <p className="mt-4 text-white font-semibold text-[16px]">{checkingWallets ? 'Looking for wallets…' : 'No Solana wallet detected'}</p>
+                  <p className="mt-2 text-[13.5px] leading-[1.6] text-white/55">Open this page inside your wallet app browser, Jupiter, Phantom or Solflare, or install a Solana wallet extension, then check again.</p>
+                  <button onClick={openWalletPicker} disabled={checkingWallets}
+                    className="mt-5 rounded-full border border-[#B79B68]/70 text-[#D8C096] hover:bg-[#B79B68]/10 disabled:opacity-50 px-5 h-11 font-semibold inline-flex items-center gap-2">
+                    <RefreshCw size={15} className={checkingWallets ? 'animate-spin' : ''}/>Check again
+                  </button>
+                </div>
+              )}
+              <p className="mt-6 pt-5 border-t border-white/10 text-[12.5px] leading-[1.6] text-white/45 flex gap-2">
+                <ShieldCheck size={15} className="text-[#B79B68] shrink-0 mt-0.5"/>
+                Sigillum builds and simulates the launch. Your wallet signs it. Connecting shares only your public address.
+              </p>
+            </div>
+          </motion.div>
+        </div>
+      )}
     </div>
   )
 }
