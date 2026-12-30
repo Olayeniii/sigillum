@@ -139,11 +139,26 @@ points short. The creator-fee and anti-sniper claims are FALSE too; mint
 revoked and graduation are TRUE; "team won't sell" stays UNKNOWN. Try it from
 the Verify screen with "Try a real mainnet DBC pool".
 
-Launch proof, without spending anything: a mainnet simulation of the default
-launch preset (90% permanent lock, 50% creator fee share, 20% anti-sniper
-fee decaying to 0.25% over 10 minutes, 85 SOL graduation) succeeds with an
-estimated cost of about **0.0184 SOL**. Simulation sends nothing and spends
-nothing; the same estimate is shown to the creator before they sign.
+Launch and Seal proof, on mainnet: Sigillum Demo ($SIGDEMO), a demo token
+launched through Sigillum's own launch flow on 30 Dec 2026 with the default
+preset (90% permanent lock, 50% creator fee share, 20% anti-sniper fee
+decaying to 0.25% over 10 minutes, 85 SOL graduation), then read back
+through the verifier: **5 TRUE, 0 FALSE, 1 UNKNOWN** ("team won't sell"
+stays unknown). It is a labelled demo, not a product token, and is not
+promoted.
+
+- Pool: `8Rfr7ogFcPi5FwU55BAFQJmGcmNhBnG3tuVgX8FE8yPP`
+- Receipt: 90% locked at migration (90% permanent, 10% claimable), creator
+  trading-fee share 50%, exponential fee decay from a 20% cliff fee, token
+  authority immutable, graduation at 85 SOL to DAMM v2, all TRUE
+- Anchored Seal: [open the live seal](https://sigillum.iyforge.xyz/?s=seal&a=8Rfr7ogFcPi5FwU55BAFQJmGcmNhBnG3tuVgX8FE8yPP&locked=90&fee=50&grad=85&tx=2AqYuxK5izHP1KMMyPsqwxYUbJF3zc1ez42NMvG56ost9jokvyQE33hHYcQKoaFKShG1Ez3yy3gEauLUMSQcYfJo),
+  which re-reads the pool and verifies the anchor memo
+- Anchor transaction: `2AqYuxK5izHP1KMMyPsqwxYUbJF3zc1ez42NMvG56ost9jokvyQE33hHYcQKoaFKShG1Ez3yy3gEauLUMSQcYfJo`
+  (memo `sigillum:v1:<pool>:<receipt hash>`, slot 487918290, fee 0.000005 SOL)
+
+![SIGDEMO live receipt: five TRUE verdicts, one UNKNOWN](readme-assets/sigdemo-receipt-live.png)
+
+![SIGDEMO Seal anchored on-chain](readme-assets/sigdemo-seal-live.png)
 
 ## Who it serves
 
