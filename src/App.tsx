@@ -3,7 +3,7 @@ import { motion } from 'motion/react'
 import { ArrowRight, Check, X, HelpCircle, Link2, ShieldCheck, Copy, Download, Printer, Loader2, AlertTriangle, ExternalLink, Wallet, Rocket } from 'lucide-react'
 import { evaluateClaims, SAMPLE_FACTS, REAL_EXAMPLE_POOL, type ClaimInput, type ClaimResult, type ConfigFacts, type Verdict } from './lib/claims'
 import { readLaunch } from './lib/dbc'
-import { LAUNCH_DEFAULTS, validateLaunchInput, launchClaims, detectWallets, prepareLaunch, signAndSendLaunch, type LaunchInput, type InjectedWallet, type PreparedLaunch } from './lib/launch'
+import { LAUNCH_DEFAULTS, validateLaunchInput, launchClaims, detectWallets, waitForWallets, prepareLaunch, signAndSendLaunch, type LaunchInput, type LaunchWallet, type PreparedLaunch } from './lib/launch'
 
 type Screen = 'verify' | 'launch' | 'result' | 'receipt' | 'methodology'
 const vc = (v: Verdict) => v === 'TRUE' ? '#668A73' : v === 'FALSE' ? '#C2543F' : '#87909D'
@@ -93,7 +93,8 @@ function ReceiptCard({ facts, results, detailed }: { facts: ConfigFacts; results
 
 function LaunchScreen({ onLaunched }: { onLaunched: (pool: string, claims: ClaimInput) => void }) {
   const [form, setForm] = useState<LaunchInput>(LAUNCH_DEFAULTS)
-  const [wallet, setWallet] = useState<InjectedWallet | null>(null)
+  const [wallet, setWallet] = useState<LaunchWallet | null>(null)
+  const [wallets, setWallets] = useState<LaunchWallet[]>([])
   const [walletAddr, setWalletAddr] = useState('')
   const [prepared, setPrepared] = useState<PreparedLaunch | null>(null)
   const [stage, setStage] = useState<'idle' | 'connecting' | 'simulating' | 'signing' | 'done'>('idle')
@@ -104,14 +105,20 @@ function LaunchScreen({ onLaunched }: { onLaunched: (pool: string, claims: Claim
     setPrepared(null); setError('')
     setForm(f => ({ ...f, [k]: ['name', 'symbol', 'uri'].includes(k) ? v : Number(v) || 0 }))
   }
-  async function connect() {
+  useEffect(() => {
+    setWallets(detectWallets())
+    const t = setInterval(() => setWallets(detectWallets()), 1000)
+    const stop = setTimeout(() => clearInterval(t), 10000)
+    return () => { clearInterval(t); clearTimeout(stop) }
+  }, [])
+  async function connect(w?: LaunchWallet) {
     setError(''); setStage('connecting')
     try {
-      const wallets = detectWallets()
-      if (!wallets.length) throw new Error('No Solana wallet found. Install Phantom or Solflare, then reload.')
-      const w = wallets[0]
-      const res = await w.connect()
-      setWallet(w); setWalletAddr(String(res.publicKey?.toString() || w.publicKey?.toString() || ''))
+      const found = w ? [w] : await waitForWallets()
+      setWallets(found.length ? found : wallets)
+      if (!found.length) throw new Error('No Solana wallet found in this browser. Open this page inside your wallet app browser (Jupiter, Phantom, Solflare), or install a Solana wallet extension, then reload.')
+      const chosen = found[0]
+      setWalletAddr(await chosen.connect()); setWallet(chosen)
     } catch (e: any) { setError(e?.message || 'Wallet connection was declined.') }
     finally { setStage('idle') }
   }
@@ -149,7 +156,7 @@ function LaunchScreen({ onLaunched }: { onLaunched: (pool: string, claims: Claim
           <p><strong className="text-white">Mainnet, irreversible.</strong> Signing creates a real token and pool and spends real SOL on rent and fees. The config cannot be edited after. Sigillum never holds your keys; your wallet signs. A receipt proves config claims, not that a token is safe.</p>
         </div>
         <ol className="mt-6 space-y-2 text-[14px] text-white/60 max-w-[520px]">
-          {['Connect Phantom or Solflare', 'Set the claims the config must keep', 'Simulate: see the exact SOL cost before signing', 'Sign in your wallet, then read the receipt'].map((s, i) => (
+          {['Connect Jupiter, Phantom, Solflare or any Solana wallet', 'Set the claims the config must keep', 'Simulate: see the exact SOL cost before signing', 'Sign in your wallet, then read the receipt'].map((s, i) => (
             <li key={s} className="flex gap-3"><span className="f-mono text-[#B79B68]">{i + 1}</span>{s}</li>))}
         </ol>
       </motion.div>
@@ -181,8 +188,19 @@ function LaunchScreen({ onLaunched }: { onLaunched: (pool: string, claims: Claim
           {stage === 'done' && <p className="mt-4 text-[13.5px] text-[#9DBFA8]">Launched. Reading the pool back for its receipt… <span className="f-mono text-[12px]">{short(signature)}</span></p>}
           <div className="mt-5 flex flex-wrap gap-3">
             {!walletAddr
-              ? <button onClick={connect} disabled={stage !== 'idle'} className="rounded-full bg-[#B79B68] disabled:opacity-50 text-[#171D27] px-6 h-[52px] font-semibold flex items-center gap-2">
-                  {stage === 'connecting' ? <Loader2 size={17} className="animate-spin"/> : <Wallet size={17}/>}Connect wallet</button>
+              ? <div className="w-full">
+                  <p className="text-[11px] tracking-[.14em] text-white/45 mb-2.5">{wallets.length ? 'CONNECT A SOLANA WALLET' : 'SOLANA WALLET'}</p>
+                  {wallets.length
+                    ? <div className="flex flex-wrap gap-2.5">{wallets.map(w => (
+                        <button key={w.name} onClick={() => connect(w)} disabled={stage !== 'idle'}
+                          className="rounded-full border border-white/20 hover:border-[#B79B68] disabled:opacity-50 text-white px-5 h-[52px] font-semibold flex items-center gap-2.5">
+                          {w.icon ? <img src={w.icon} alt="" className="w-6 h-6 rounded-md object-contain"/> : <Wallet size={17} className="text-[#B79B68]"/>}
+                          {stage === 'connecting' ? <Loader2 size={16} className="animate-spin"/> : null}{w.name}
+                        </button>))}</div>
+                    : <button onClick={() => connect()} disabled={stage !== 'idle'} className="rounded-full bg-[#B79B68] disabled:opacity-50 text-[#171D27] px-6 h-[52px] font-semibold flex items-center gap-2">
+                        {stage === 'connecting' ? <Loader2 size={17} className="animate-spin"/> : <Wallet size={17}/>}Connect wallet</button>}
+                  <p className="mt-2.5 text-[12.5px] text-white/40">Jupiter, Phantom, Solflare, Backpack, Glow and other Solana wallets are detected automatically. On phone, open this page inside your wallet app browser.</p>
+                </div>
               : <>
                   <span className="rounded-full border border-white/15 text-white/70 px-4 h-[52px] flex items-center gap-2 text-[13.5px]"><Wallet size={15}/>{wallet?.name} {short(walletAddr)}</span>
                   {!prepared
@@ -303,7 +321,7 @@ export default function App() {
         {screen === 'launch' && (
           <div className="grid lg:grid-cols-3 gap-6">
             {[['Config first, claims inside', 'Permanent lock, creator fee share, fee decay and graduation threshold are written into the Meteora DBC PoolConfig at creation. They are not marketing copy; anyone can read them.'],
-              ['Your wallet, your token', 'Sigillum builds the transaction and simulates it. Your Phantom or Solflare signs it. No keys are handed over, and no token is launched for you.'],
+              ['Your wallet, your token', 'Sigillum builds the transaction and simulates it. Your wallet (Jupiter, Phantom, Solflare, Backpack, Glow or any Solana wallet) signs it. No keys are handed over, and no token is launched for you.'],
               ['Receipt immediately after', 'Once confirmed, Sigillum reads the new pool back through the same verifier and receipts every claim. Locked, fee cap and graduation should read TRUE; team intent stays UNKNOWN.']]
               .map(([t, d]) => (
               <article key={t} className="bg-white rounded-[16px] border border-[#171D27]/[.07] p-6 shadow-[0_12px_32px_-16px_rgba(23,29,39,.18)]">

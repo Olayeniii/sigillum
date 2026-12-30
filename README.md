@@ -30,8 +30,8 @@ is never presented as a live read. A failed RPC read issues no verdict.
 
 ## Launch with a receipt
 
-The Launch screen (`/?s=launch`) is launchpad tech for creators: connect
-Phantom or Solflare, set token name/symbol/supply and the claims the config
+The Launch screen (`/?s=launch`) is launchpad tech for creators: connect a Solana wallet (Jupiter, Phantom, Solflare, Backpack, Glow or any
+Wallet Standard wallet), set token name/symbol/supply and the claims the config
 must keep (permanent lock %, creator fee share cap, anti-sniper fee decay,
 graduation SOL), simulate the Meteora DBC config + pool creation to see the
 exact SOL cost, then sign in your own wallet. Sigillum builds and simulates
@@ -42,7 +42,7 @@ fees; the UI says so before signing.
 
 ## Deploy
 Static site: deploy `dist/` to any static host (Vercel config included).
-No backend, no keys held. Wallet connection is injected-provider only.
+No backend, no keys held. Wallet connection uses Wallet Standard discovery with injected-provider fallback.
 
 ## Honest limits
 - Quote-threshold conversion only for known quote mints (SOL, USDC);

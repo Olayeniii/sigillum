@@ -1,5 +1,5 @@
 import test from 'node:test'; import assert from 'node:assert';
-import { LAUNCH_DEFAULTS, validateLaunchInput, launchClaims, liquiditySplit, encodeWireTransaction } from '../src/lib/launch.ts';
+import { LAUNCH_DEFAULTS, validateLaunchInput, launchClaims, liquiditySplit, encodeWireTransaction, isUsableStandardWallet, wrapStandardWallet } from '../src/lib/launch.ts';
 const ok = { ...LAUNCH_DEFAULTS, name: 'Example Token', symbol: 'EXT' };
 test('valid preset passes', () => assert.deepEqual(validateLaunchInput(ok), []));
 test('lock below DBC minimum rejected', () => assert.ok(validateLaunchInput({ ...ok, permanentLockPct: 5 }).length));
@@ -16,4 +16,36 @@ test('wire encoding zero-fills unsigned wallet slot', () => {
   assert.equal(wire[0], 2); assert.equal(wire[1], 7);
   assert.ok(wire.slice(65, 129).every(b => b === 0));
   assert.deepEqual([...wire.slice(129)], [1, 2, 3]);
+});
+
+const fakeStandard = (name = 'Jupiter') => {
+  const account = { address: '11111111111111111111111111111111', chains: ['solana:mainnet'], features: ['solana:signTransaction'] };
+  return {
+    name, icon: 'data:image/png;base64,x', chains: ['solana:mainnet'], accounts: [],
+    features: {
+      'standard:connect': { version: '1.0.0', connect: async () => ({ accounts: [account] }) },
+      'solana:signTransaction': { version: '1.0.0', supportedTransactionVersions: ['legacy', 0],
+        signTransaction: async ({ account: a, transaction, chain }) => {
+          assert.equal(a.address, account.address); assert.equal(chain, 'solana:mainnet');
+          return [{ signedTransaction: new Uint8Array([...transaction, 9]) }];
+        } },
+    },
+  };
+};
+test('standard wallet (Jupiter) usable, connect + sign bytes', async () => {
+  const raw = fakeStandard();
+  assert.ok(isUsableStandardWallet(raw));
+  const w = wrapStandardWallet(raw);
+  assert.equal(w.name, 'Jupiter'); assert.ok(w.icon);
+  assert.equal(await w.connect(), '11111111111111111111111111111111');
+  assert.deepEqual([...await w.signTransactionBytes(new Uint8Array([1, 2]))], [1, 2, 9]);
+});
+test('standard wallet without solana signing or v0 rejected', () => {
+  const noSign = fakeStandard('Backpack'); delete noSign.features['solana:signTransaction'];
+  assert.equal(isUsableStandardWallet(noSign), false);
+  const legacyOnly = fakeStandard('Glow');
+  legacyOnly.features['solana:signTransaction'].supportedTransactionVersions = ['legacy'];
+  assert.equal(isUsableStandardWallet(legacyOnly), false);
+  const evm = fakeStandard('EVM'); evm.chains = ['eip155:1'];
+  assert.equal(isUsableStandardWallet(evm), false);
 });

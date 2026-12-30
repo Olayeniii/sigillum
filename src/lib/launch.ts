@@ -71,21 +71,125 @@ export const toBase64 = (bytes: Uint8Array) => {
   return btoa(bin)
 }
 
-export interface InjectedWallet {
+/** Any Solana wallet that can connect and sign a v0 transaction: Wallet
+ * Standard wallets (Jupiter, Backpack, Phantom, Solflare, Glow, ...) plus
+ * legacy injected providers as fallback. */
+export interface LaunchWallet {
   name: string
-  publicKey?: { toString(): string } | null
-  connect(): Promise<{ publicKey: { toString(): string } }>
-  signTransaction(tx: any): Promise<any>
+  icon?: string
+  /** Connect and return the account address. */
+  connect(): Promise<string>
+  /** Sign serialized (wire) transaction bytes; returns signed bytes. */
+  signTransactionBytes(wireBytes: Uint8Array): Promise<Uint8Array>
+}
+export type InjectedWallet = LaunchWallet
+
+const SOLANA_MAINNET = 'solana:mainnet'
+
+export function isUsableStandardWallet(wallet: any): boolean {
+  const sign = wallet?.features?.['solana:signTransaction']
+  if (!wallet?.name || !wallet?.features?.['standard:connect']?.connect || !sign?.signTransaction) return false
+  const versions = sign.supportedTransactionVersions
+  if (Array.isArray(versions) && versions.length && !versions.includes(0)) return false
+  const chains = wallet.chains || []
+  return !chains.length || chains.some((c: string) => String(c).startsWith('solana:'))
 }
 
-export function detectWallets(): InjectedWallet[] {
+export function wrapStandardWallet(wallet: any): LaunchWallet {
+  let account: any = null
+  const pick = (accounts: any[]) => accounts?.find(a =>
+    (!a.chains?.length || a.chains.includes(SOLANA_MAINNET)) &&
+    (!a.features?.length || a.features.includes('solana:signTransaction'))) || accounts?.[0]
+  return {
+    name: String(wallet.name),
+    icon: typeof wallet.icon === 'string' ? wallet.icon : undefined,
+    async connect() {
+      const { accounts } = await wallet.features['standard:connect'].connect()
+      account = pick(accounts || wallet.accounts || [])
+      if (!account?.address) throw new Error(`${wallet.name} connected without an account.`)
+      return String(account.address)
+    },
+    async signTransactionBytes(wireBytes) {
+      account = account || pick(wallet.accounts || [])
+      if (!account) throw new Error(`Connect ${wallet.name} before signing.`)
+      const [result] = await wallet.features['solana:signTransaction'].signTransaction({
+        account, transaction: wireBytes, chain: SOLANA_MAINNET,
+      })
+      if (!result?.signedTransaction) throw new Error(`${wallet.name} returned no signed transaction.`)
+      return new Uint8Array(result.signedTransaction)
+    },
+  }
+}
+
+function wrapInjectedWallet(name: string, provider: any): LaunchWallet {
+  return {
+    name,
+    async connect() {
+      const res = await provider.connect()
+      const address = res?.publicKey?.toString() || provider.publicKey?.toString()
+      if (!address) throw new Error(`${name} connected without an account.`)
+      return String(address)
+    },
+    async signTransactionBytes(wireBytes) {
+      const { VersionedTransaction } = await import('@solana/web3.js')
+      const signed = await provider.signTransaction(VersionedTransaction.deserialize(wireBytes))
+      return new Uint8Array(signed.serialize())
+    },
+  }
+}
+
+/** Wallet Standard registry: wallets announce via register-wallet events and
+ * answer app-ready. Installed once; late-registering wallets still appear. */
+const standardWallets = new Set<any>()
+let standardListening = false
+function discoverStandardWallets() {
+  if (typeof window === 'undefined') return
+  const api = { register: (...wallets: any[]) => wallets.forEach(w => standardWallets.add(w)) }
+  if (!standardListening) {
+    standardListening = true
+    window.addEventListener('wallet-standard:register-wallet', (e: any) => { try { e.detail?.(api) } catch { /* wallet error */ } })
+  }
+  try { window.dispatchEvent(new CustomEvent('wallet-standard:app-ready', { detail: api })) } catch { /* no wallets */ }
+}
+
+const WALLET_ORDER = ['jupiter', 'phantom', 'solflare', 'backpack', 'glow']
+const walletRank = (name: string) => {
+  const i = WALLET_ORDER.findIndex(k => name.toLowerCase().includes(k))
+  return i === -1 ? WALLET_ORDER.length : i
+}
+
+export function detectWallets(): LaunchWallet[] {
+  if (typeof window === 'undefined') return []
+  discoverStandardWallets()
+  const found: LaunchWallet[] = [...standardWallets].filter(isUsableStandardWallet).map(wrapStandardWallet)
+  const seen = new Set(found.map(w => w.name.toLowerCase()))
   const w = window as any
-  const found: InjectedWallet[] = []
-  const phantom = w.phantom?.solana || (w.solana?.isPhantom ? w.solana : null)
-  if (phantom) found.push(Object.assign(phantom, { name: 'Phantom' }))
-  if (w.solflare?.isSolflare) found.push(Object.assign(w.solflare, { name: 'Solflare' }))
-  else if (w.solana && !phantom) found.push(Object.assign(w.solana, { name: 'Solana wallet' }))
-  return found
+  const injected: [string, any][] = [
+    ['Jupiter', w.jupiter?.solana || w.jupiterWallet?.solana || (w.solana?.isJupiter || w.solana?.jupiterWallet ? w.solana : null)],
+    ['Phantom', w.phantom?.solana?.jupiterWallet ? null : (w.phantom?.solana || (w.solana?.isPhantom ? w.solana : null))],
+    ['Solflare', w.solflare?.isSolflare ? w.solflare : (w.solana?.isSolflare ? w.solana : null)],
+    ['Backpack', w.backpack?.isBackpack ? w.backpack : (w.solana?.isBackpack ? w.solana : null)],
+    ['Glow', w.glow?.isGlow ? w.glow : (w.glowSolana?.isGlow ? w.glowSolana : (w.solana?.isGlow ? w.solana : null))],
+  ]
+  for (const [name, provider] of injected) {
+    if (provider?.connect && provider?.signTransaction && !seen.has(name.toLowerCase())) {
+      found.push(wrapInjectedWallet(name, provider)); seen.add(name.toLowerCase())
+    }
+  }
+  if (!found.length && w.solana?.connect && w.solana?.signTransaction) found.push(wrapInjectedWallet('Solana wallet', w.solana))
+  return found.sort((a, b) => walletRank(a.name) - walletRank(b.name) || a.name.localeCompare(b.name))
+}
+
+/** Wallets can inject/register after page load (mobile in-app browsers), so
+ * give discovery a short window before declaring none found. */
+export async function waitForWallets(timeoutMs = 1500): Promise<LaunchWallet[]> {
+  const start = Date.now()
+  let wallets = detectWallets()
+  while (!wallets.length && Date.now() - start < timeoutMs) {
+    await new Promise(r => setTimeout(r, 150))
+    wallets = detectWallets()
+  }
+  return wallets
 }
 
 const RPC = 'https://solana-rpc.publicnode.com'
@@ -179,12 +283,10 @@ export async function prepareLaunch(walletAddress: string, input: LaunchInput): 
 }
 
 /** Creator signs in their wallet; Sigillum broadcasts and confirms. */
-export async function signAndSendLaunch(wallet: InjectedWallet, prepared: PreparedLaunch): Promise<string> {
-  const [{ VersionedTransaction }, kit] = await Promise.all([import('@solana/web3.js'), import('@solana/kit')])
+export async function signAndSendLaunch(wallet: LaunchWallet, prepared: PreparedLaunch): Promise<string> {
+  const kit = await import('@solana/kit')
   const rpc: any = (kit as any).createSolanaRpc(RPC)
-  const tx = VersionedTransaction.deserialize(prepared.wireBytes)
-  const signed = await wallet.signTransaction(tx)
-  const raw = signed.serialize()
+  const raw = await wallet.signTransactionBytes(prepared.wireBytes)
   const signature = await rpc.sendTransaction(toBase64(raw), { encoding: 'base64', preflightCommitment: 'confirmed' }).send()
   for (let attempt = 0; attempt < 40; attempt++) {
     const status = await rpc.getSignatureStatuses([signature]).send()
