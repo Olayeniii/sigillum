@@ -14,7 +14,7 @@
   <img src="https://img.shields.io/badge/Meteora-DBC-B79B68" alt="Meteora DBC">
   <img src="https://img.shields.io/badge/Solana-mainnet-171D27" alt="Solana mainnet">
   <img src="https://img.shields.io/badge/verdicts-TRUE%20%2F%20FALSE%20%2F%20UNKNOWN-668A73" alt="TRUE, FALSE, UNKNOWN verdicts">
-  <img src="https://img.shields.io/badge/tests-19%2F19-171D27" alt="Tests 19 of 19">
+  <img src="https://img.shields.io/badge/tests-25%2F25-171D27" alt="Tests 25 of 25">
 </p>
 
 <p align="center">
@@ -79,15 +79,26 @@ so the proof exists from the first block.
 Mainnet launch is irreversible and spends real SOL on rent and fees. The UI
 says so, in those words, before signing.
 
-### 3. The Sigillum Seal (roadmap)
+### 3. The Sigillum Seal
 
-A receipt should travel further than this app. The Seal is the planned
-shareable form: a public receipt link and badge a creator can put beside
-their launch anywhere in the Meteora ecosystem, carrying the pool, the
-verdicts, and the slot they were read at, so anyone can re-verify instead of
-trusting a screenshot. An optional on-chain attestation is planned after
-that, anchoring the receipt hash in a transaction the creator pays for.
-Neither is live yet; both are listed here so the direction is plain.
+A receipt should travel further than this app. The Seal is its shareable
+form, live in the app: a public seal link and badge a creator can put
+beside their launch anywhere in the Meteora ecosystem. The link carries
+the pool and the claims being made; opening it re-reads the pool live and
+re-issues every verdict, so anyone can re-verify instead of trusting a
+screenshot. The badge states the token, the locked share, and the verdict
+counts at the slot it was read, and downloads as an SVG. Copy-ready embed
+and markdown snippets link straight back to the live seal.
+
+The Seal screen also builds the optional on-chain attestation: a memo
+transaction anchoring the receipt's SHA-256 hash (`sigillum:v1:<pool>:<hash>`)
+on Solana, paid by the creator. It simulates first, with the fee on
+screen; simulation sends nothing, signs nothing, and spends nothing. The
+creator signs the attestation in their own wallet when they choose to
+anchor it.
+
+Try the seal on the real pool from [Proof](#proof-a-real-pool-read-live):
+[Sigillum Seal for AGENT8](https://sigillum.iyforge.xyz/?s=seal&a=A95th9YTiZrGYRsZ4eBXLvMLpr7pfqPVWwY1LFQ8f27U&locked=100&fee=50&grad=12).
 
 ## What Sigillum checks
 
@@ -145,6 +156,7 @@ flowchart LR
     subgraph Browser["Sigillum (static React app, no backend)"]
         Verify["Verify screen"]
         Launch["Launch screen"]
+        Seal["Seal link + badge"]
         Claims["Claim verdicts<br/>TRUE / FALSE / UNKNOWN"]
         Receipt["Receipt + Shortfall bar"]
     end
@@ -158,6 +170,9 @@ flowchart LR
     Launch -->|"build + simulate"| SDK
     Launch -->|"sign"| Wallet --> Chain
     Chain -->|"read back after launch"| Verify
+    Receipt --> Seal
+    Seal -->|"re-read live"| Verify
+    Seal -->|"simulate memo attestation"| Chain
 ```
 
 - **Static frontend, no backend.** React, TypeScript, Vite, Tailwind CSS,
@@ -169,6 +184,11 @@ flowchart LR
 - **Verdicts** are computed locally from the decoded PoolConfig by a small,
   unit-tested claim engine. Sample data is labelled SAMPLE everywhere and is
   never presented as a live read.
+- **Seal** encodes the pool and claims in a shareable link that re-reads
+  live on open, renders a downloadable SVG badge and embed snippets, and
+  builds the memo attestation transaction for simulation. The receipt hash
+  is SHA-256 over a deterministic payload, so the same read always anchors
+  the same hash.
 - **Launch** builds the DBC config and pool creation transaction in the
   browser, simulates it against mainnet to price it, and hands it to the
   creator's wallet to sign via Wallet Standard discovery, with
@@ -183,7 +203,7 @@ are required.
 ```bash
 npm install
 npm run dev        # http://localhost:5199
-npm test           # claim, metadata, and launch unit tests
+npm test           # claim, metadata, launch, and seal unit tests
 npm run build      # typecheck + production build to dist/
 npm run preview    # serve the production build
 ```
@@ -191,6 +211,8 @@ npm run preview    # serve the production build
 Open the Verify screen and use "Try a real mainnet DBC pool", or paste any
 DBC pool, config, or token address. The Launch screen is at `/?s=launch`;
 connecting a wallet and simulating costs nothing, signing launches for real.
+After a live read, "Get the Sigillum Seal" opens the seal link, badge, and
+attestation simulation for that pool.
 
 ## Honest limits
 
@@ -209,7 +231,11 @@ connecting a wallet and simulating costs nothing, signing launches for real.
 - Launch depends on the creator's wallet supporting Wallet Standard signing
   or an injected provider. On a phone, the page must be opened inside the
   wallet app's browser for the wallet to be detected.
-- The Sigillum Seal and on-chain attestation are roadmap, not live features.
+- The seal link re-reads the pool when opened, so its verdicts are as of
+  that read, not frozen at the slot on the badge. The badge is a snapshot;
+  the link behind it is the proof.
+- On-chain attestation is simulated in the app, not signed there. Anchoring
+  happens only when the creator signs the memo transaction in their wallet.
 
 ## Builder
 

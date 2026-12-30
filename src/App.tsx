@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from 'react'
 import { motion } from 'motion/react'
-import { ArrowRight, Check, X, HelpCircle, Link2, ShieldCheck, Copy, Download, Printer, Loader2, AlertTriangle, ExternalLink, Wallet, Rocket, ChevronRight, RefreshCw } from 'lucide-react'
+import { ArrowRight, Check, X, HelpCircle, Link2, ShieldCheck, Copy, Download, Printer, Loader2, AlertTriangle, ExternalLink, Wallet, Rocket, ChevronRight, RefreshCw, Stamp, Code2 } from 'lucide-react'
 import { evaluateClaims, SAMPLE_FACTS, REAL_EXAMPLE_POOL, type ClaimInput, type ClaimResult, type ConfigFacts, type Verdict } from './lib/claims'
 import { readLaunch } from './lib/dbc'
+import { sealUrl, parseSealClaims, badgeSvg, sealEmbedHtml, sealEmbedMarkdown, simulateSealAttestation, type SealSimulation } from './lib/seal'
 import { LAUNCH_DEFAULTS, validateLaunchInput, launchClaims, detectWallets, waitForWallets, prepareLaunch, signAndSendLaunch, type LaunchInput, type LaunchWallet, type PreparedLaunch } from './lib/launch'
 
-type Screen = 'verify' | 'launch' | 'result' | 'receipt' | 'methodology'
+type Screen = 'verify' | 'launch' | 'result' | 'receipt' | 'seal' | 'methodology'
 const vc = (v: Verdict) => v === 'TRUE' ? '#668A73' : v === 'FALSE' ? '#C2543F' : '#87909D'
 const VIcon = ({ v }: { v: Verdict }) => v === 'TRUE' ? <Check size={13} strokeWidth={3}/> : v === 'FALSE' ? <X size={13} strokeWidth={3}/> : <HelpCircle size={13} strokeWidth={2.5}/>
 const fade = (d = 0) => ({ initial: { opacity: 0, y: 16 }, animate: { opacity: 1, y: 0 }, transition: { duration: .65, delay: d, ease: [0.22, 1, 0.36, 1] as any } })
@@ -87,6 +88,69 @@ function ReceiptCard({ facts, results, detailed }: { facts: ConfigFacts; results
         <ClaimRows results={results} detailed={detailed}/>
         <p className="mt-4 text-[12.5px] text-[#171D27]/45 flex items-center gap-2"><AlertTriangle size={14} className="text-[#B79B68]"/>A verified claim is not a safe token. Unknown stays unknown.</p>
       </div>
+    </div>
+  )
+}
+
+
+function SealPanel({ facts, claims, results }: { facts: ConfigFacts; claims: ClaimInput; results: ClaimResult[] }) {
+  const live = facts.source === 'live' && !!facts.pool
+  const url = live ? sealUrl(location.origin, facts.pool!, claims) : ''
+  const [copied, setCopied] = useState('')
+  const [payer, setPayer] = useState(facts.creator || '')
+  const [sim, setSim] = useState<SealSimulation | null>(null)
+  const [simBusy, setSimBusy] = useState(false)
+  const [simError, setSimError] = useState('')
+  useEffect(() => { setPayer(facts.creator || ''); setSim(null); setSimError('') }, [facts.pool, facts.creator])
+  const copy = async (label: string, text: string) => { await navigator.clipboard?.writeText(text); setCopied(label) }
+  async function simulate() {
+    setSimBusy(true); setSimError(''); setSim(null)
+    try { setSim(await simulateSealAttestation(payer, facts, claims, results)) }
+    catch (e: any) { setSimError(e?.message || 'Simulation failed. Nothing was sent.') }
+    finally { setSimBusy(false) }
+  }
+  if (!live) return (
+    <div className="rounded-[18px] border border-[#B79B68]/50 bg-[#FBF8F1] p-6 text-[14.5px] text-[#171D27]/65">
+      The Seal needs a live pool read. Verify a real Meteora DBC launch first; a sample never gets sealed.
+    </div>)
+  return (
+    <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <section className="rounded-[18px] bg-[#171D27] text-white p-6 shadow-[0_30px_70px_-30px_rgba(23,29,39,.7)]">
+        <p className="text-[11px] tracking-[.18em] text-[#B79B68] flex items-center gap-2"><Stamp size={14}/>SIGILLUM SEAL</p>
+        <h2 className="f-serif text-[30px] mt-3">Put the receipt beside the launch.</h2>
+        <p className="mt-2 text-[14.5px] leading-[1.6] text-white/60">The seal link re-reads this pool live and re-issues every verdict, so anyone can re-verify instead of trusting a screenshot. The badge carries the result anywhere in the Meteora ecosystem.</p>
+        <div className="mt-5 [&>svg]:max-w-full [&>svg]:h-auto" dangerouslySetInnerHTML={{ __html: badgeSvg(facts, results) }}/>
+        <label className="block mt-5 text-[11px] tracking-[.14em] text-white/45">SEAL LINK
+          <input readOnly value={url} onFocus={e => e.target.select()} className="mt-1.5 w-full rounded-xl bg-[#10141D] border border-white/10 px-3 h-11 text-white/85 text-[13px] f-mono outline-none"/>
+        </label>
+        <div className="mt-4 flex flex-wrap gap-2.5">
+          <button onClick={() => copy('link', url)} className="rounded-full bg-[#B79B68] text-[#171D27] px-5 h-10 font-semibold flex items-center gap-2 text-[14px]"><Copy size={15}/>{copied === 'link' ? 'Copied' : 'Copy seal link'}</button>
+          <button onClick={() => { const b = new Blob([badgeSvg(facts, results)], { type: 'image/svg+xml' }); const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = 'sigillum-seal.svg'; a.click() }}
+            className="rounded-full border border-white/20 px-5 h-10 flex items-center gap-2 text-[14px]"><Download size={15}/>Download badge</button>
+          <button onClick={() => copy('embed', sealEmbedHtml(url, facts, results))} className="rounded-full border border-white/20 px-5 h-10 flex items-center gap-2 text-[14px]"><Code2 size={15}/>{copied === 'embed' ? 'Copied' : 'Copy embed'}</button>
+          <button onClick={() => copy('markdown', sealEmbedMarkdown(url, facts, results))} className="rounded-full border border-white/20 px-5 h-10 flex items-center gap-2 text-[14px]"><Copy size={15}/>{copied === 'markdown' ? 'Copied' : 'Copy markdown'}</button>
+        </div>
+      </section>
+      <section className="rounded-[18px] bg-white border border-[#171D27]/[.07] p-6 shadow-[0_12px_32px_-16px_rgba(23,29,39,.18)]">
+        <p className="text-[11px] tracking-[.18em] text-[#8a744a]">ON-CHAIN ATTESTATION</p>
+        <h2 className="f-serif text-[30px] mt-3">Anchor the receipt hash.</h2>
+        <p className="mt-2 text-[14.5px] leading-[1.6] text-[#171D27]/60">A memo transaction can anchor this receipt's SHA-256 hash on Solana, paid by the creator. Simulate it first: simulation sends nothing, signs nothing, and spends nothing.</p>
+        <label className="block mt-5 text-[11px] tracking-[.14em] text-[#171D27]/45">PAYER WALLET (PUBLIC ADDRESS)
+          <input value={payer} onChange={e => { setPayer(e.target.value); setSim(null) }} placeholder="Creator wallet address"
+            className="mt-1.5 w-full rounded-xl bg-[#F3F0E8] border border-[#171D27]/15 px-3 h-11 text-[13px] f-mono outline-none focus:border-[#B79B68]"/>
+        </label>
+        {simError && <p role="alert" className="mt-3 text-[13.5px] text-[#C2543F] flex gap-2"><AlertTriangle size={16} className="shrink-0"/>{simError}</p>}
+        {sim && (
+          <div className="mt-4 rounded-xl bg-[#F3F0E8] border border-[#668A73]/40 p-4 text-[13.5px] space-y-1.5">
+            <p className="text-[#4c6b57] font-semibold flex items-center gap-2"><Check size={15}/>Simulation passed on mainnet</p>
+            <p>Estimated fee: <strong>{(sim.estimatedFeeLamports / 1e9).toFixed(6)} SOL</strong> · payer balance {(sim.payerBalanceLamports / 1e9).toFixed(4)} SOL{sim.unitsConsumed ? ` · ${sim.unitsConsumed.toLocaleString()} compute units` : ''}</p>
+            <p className="f-mono text-[11.5px] break-all text-[#171D27]/55">memo {sim.memo}</p>
+            <p className="text-[#171D27]/55">Nothing was signed or sent. The creator signs the attestation in their own wallet when they choose to anchor it.</p>
+          </div>)}
+        <button onClick={simulate} disabled={simBusy || !payer.trim()} className="mt-5 rounded-full bg-[#171D27] disabled:opacity-50 text-white px-6 h-11 font-semibold flex items-center gap-2">
+          {simBusy ? <Loader2 size={16} className="animate-spin"/> : <ShieldCheck size={16}/>}Simulate on-chain seal
+        </button>
+      </section>
     </div>
   )
 }
@@ -292,7 +356,10 @@ export default function App() {
   const params = new URLSearchParams(location.search)
   const [screen, setScreen] = useState<Screen>((params.get('s') as Screen) || 'verify')
   const [address, setAddress] = useState(params.get('a') || '')
-  const [inputText, setInputText] = useState({ lockedPct: '100', creatorFeePct: '50', migrationQuote: '85' })
+  const [inputText, setInputText] = useState(() => {
+    const c = parseSealClaims(params, { lockedPct: 100, creatorFeePct: 50, migrationQuote: 85 })
+    return { lockedPct: String(c.lockedPct), creatorFeePct: String(c.creatorFeePct), migrationQuote: String(c.migrationQuote) }
+  })
   const input: ClaimInput = { lockedPct: Number(inputText.lockedPct) || 0, creatorFeePct: Number(inputText.creatorFeePct) || 0, migrationQuote: Number(inputText.migrationQuote) || 0 }
   const setInput = (v: ClaimInput) => setInputText({ lockedPct: String(v.lockedPct), creatorFeePct: String(v.creatorFeePct), migrationQuote: String(v.migrationQuote) })
   const cleanNum = (raw: string) => { let s = raw.replace(/[^0-9.]/g, ''); const dot = s.indexOf('.'); if (dot >= 0) s = s.slice(0, dot + 1) + s.slice(dot + 1).replace(/\./g, ''); if (s.startsWith('.')) s = '0' + s; const [a, b] = s.split('.'); const int = a.replace(/^0+(?=\d)/, ''); return b === undefined ? int : `${int || '0'}.${b}` }
@@ -303,16 +370,19 @@ export default function App() {
   const results = useMemo(() => evaluateClaims(facts, input), [facts, input])
   const lockedResult = results[0]
 
-  async function verify(addr = address) {
+  async function verify(addr = address, target: Screen = 'result') {
     setBusy(true); setError('')
     try {
       const f = await readLaunch(addr)
       setFacts(f)
-      setScreen('result')
+      setScreen(target)
     } catch (e: any) { setError(e?.message || 'Read failed. Nothing was verified.') }
     finally { setBusy(false) }
   }
-  useEffect(() => { if (params.get('demo') === 'real') { setAddress(REAL_EXAMPLE_POOL); verify(REAL_EXAMPLE_POOL) } }, [])
+  useEffect(() => {
+    if (params.get('demo') === 'real') { setAddress(REAL_EXAMPLE_POOL); verify(REAL_EXAMPLE_POOL) }
+    else if (params.get('s') === 'seal' && params.get('a')) verify(params.get('a')!, 'seal')
+  }, [])
   const nav = (s: Screen, label: string) => <button onClick={() => setScreen(s)} className={`hidden md:block text-[13.5px] ${screen === s ? 'text-white' : 'text-white/60 hover:text-white'}`}>{label}</button>
 
   return (
@@ -325,7 +395,7 @@ export default function App() {
         <header className="relative z-10 flex justify-center px-4 pt-6">
           <nav aria-label="Primary" className="flex items-center gap-5 sm:gap-7 rounded-full border border-white/12 bg-white/[.05] backdrop-blur-md pl-4 pr-2 py-2 shadow-[0_18px_50px_-20px_rgba(0,0,0,.8)]">
             <button onClick={() => setScreen('verify')} className="flex items-center gap-2.5"><img src="/logo-mark.png" alt="" className="w-8 h-8 object-contain"/><span className="text-white font-semibold tracking-[.18em] text-[13px]">SIGILLUM</span></button>
-            {nav('verify', 'Verify')}{nav('launch', 'Launch')}{nav('result', 'Result')}{nav('receipt', 'Receipts')}{nav('methodology', 'Methodology')}
+            {nav('verify', 'Verify')}{nav('launch', 'Launch')}{nav('result', 'Result')}{nav('receipt', 'Receipts')}{nav('seal', 'Seal')}{nav('methodology', 'Methodology')}
             <button onClick={() => setScreen(screen === 'launch' ? 'verify' : 'launch')} className="rounded-full bg-[#B79B68] text-[#171D27] text-[13.5px] font-semibold px-5 h-10 hover:bg-[#c8ab7a]">{screen === 'launch' ? 'Verify launch' : 'Launch with receipt'}</button>
           </nav>
         </header>
@@ -377,10 +447,11 @@ export default function App() {
           <div className="relative z-10 max-w-[1180px] mx-auto px-6 lg:px-10 pt-10 pb-10">
             <p className="text-[#B79B68] text-[13px] font-medium tracking-[.18em]">{screen.toUpperCase()}</p>
             <h1 className="mt-3 text-white text-[38px] lg:text-[52px] leading-[1.05] font-medium tracking-[-0.02em]">
-              {screen === 'result' ? 'Claim versus config.' : screen === 'receipt' ? 'The receipt.' : 'How a verdict is earned.'}
+              {screen === 'result' ? 'Claim versus config.' : screen === 'receipt' ? 'The receipt.' : screen === 'seal' ? 'The Sigillum Seal.' : 'How a verdict is earned.'}
             </h1>
             <p className="mt-3 text-[#C9CBD2] text-[16px] max-w-[640px]">{screen === 'methodology'
               ? 'Fixed claims only. Every verdict names the config field behind it. Anything not in config is unknown.'
+              : screen === 'seal' ? 'A receipt that travels: seal link, badge, and an on-chain attestation you can simulate before anyone signs.'
               : facts.source === 'live' ? 'Live mainnet read. A verified claim is not a safe token.' : 'Sample receipt below. Paste a real launch to replace it with a live read.'}</p>
           </div>
         )}
@@ -404,6 +475,7 @@ export default function App() {
           <motion.div {...fade(.2)}><ReceiptCard facts={facts} results={results} detailed={screen === 'result'}/>
             {screen === 'result' && <div className="no-print mt-6 flex flex-wrap gap-3">
               <button onClick={() => setScreen('receipt')} className="rounded-full bg-[#171D27] text-white px-6 h-11 font-medium flex items-center gap-2">Open shareable receipt <ArrowRight size={16}/></button>
+              {facts.source === 'live' && <button onClick={() => setScreen('seal')} className="rounded-full bg-[#B79B68] text-[#171D27] px-6 h-11 font-semibold flex items-center gap-2"><Stamp size={16}/>Get the Sigillum Seal</button>}
               <button onClick={() => setScreen('verify')} className="rounded-full border border-[#171D27]/20 px-6 h-11 font-medium">Verify another launch</button>
             </div>}
           </motion.div>
@@ -435,8 +507,17 @@ export default function App() {
                 <button onClick={() => { const b = new Blob([JSON.stringify({ facts, results }, null, 2)], { type: 'application/json' }); const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = 'sigillum-receipt.json'; a.click() }}
                   className="rounded-full border border-[#171D27]/20 px-5 h-10 flex items-center gap-2 text-[14px]"><Download size={15}/>Download JSON</button>
                 <button onClick={() => window.print()} className="rounded-full bg-[#171D27] text-white px-5 h-10 flex items-center gap-2 text-[14px]"><Printer size={15}/>Print / PDF</button>
+                {facts.source === 'live' && <button onClick={() => setScreen('seal')} className="rounded-full bg-[#B79B68] text-[#171D27] px-5 h-10 font-semibold flex items-center gap-2 text-[14px]"><Stamp size={15}/>Sigillum Seal</button>}
               </div>
             </div>
+          </motion.div>
+        )}
+        {screen === 'seal' && (
+          <motion.div {...fade()}>
+            {busy && <p className="mb-6 text-[14.5px] text-[#171D27]/60 flex items-center gap-2"><Loader2 size={16} className="animate-spin"/>Reading the pool live for its seal…</p>}
+            {error && <p role="alert" className="mb-6 text-[14.5px] text-[#C2543F] flex gap-2"><AlertTriangle size={16}/>{error} No seal was issued.</p>}
+            <SealPanel facts={facts} claims={input} results={results}/>
+            <div className="mt-6"><ReceiptCard facts={facts} results={results} detailed/></div>
           </motion.div>
         )}
         {screen === 'methodology' && (

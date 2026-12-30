@@ -7,7 +7,7 @@
     "dev": "vite --port 5199",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --port 5199",
-    "test": "node --test tests/claims.test.mjs tests/metadata.test.mjs tests/launch.test.mjs"
+    "test": "node --test tests/claims.test.mjs tests/metadata.test.mjs tests/launch.test.mjs tests/seal.test.mjs"
   },
   "keywords": [],
   "author": "",
