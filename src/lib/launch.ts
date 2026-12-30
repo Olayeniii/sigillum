@@ -204,21 +204,75 @@ export interface PreparedLaunch {
   /** Lamports the payer loses in simulation: rent + network fee. */
   estimatedCostLamports: number | null
   payerBalanceLamports: number
+  walletAddress: string
+  input: LaunchInput
+  /** Ephemeral config/mint signers, kept only in memory so the sign step can
+   * rebuild the same pool with a fresh blockhash and restore their partial
+   * signatures if a wallet drops them. Never persisted or sent anywhere. */
+  configSigner: any
+  baseMintSigner: any
+  messageBytes: Uint8Array
+  partialSignatures: (Uint8Array | null)[]
+}
+
+/** Turn a raw Solana RPC error into a sentence a creator can act on. */
+export function humanLaunchError(e: any, stage = 'Launch'): string {
+  const raw = String(e?.message || e || '')
+  const logs: string[] = e?.context?.logs || e?.logs || []
+  const detail = [raw, ...logs].join(' ')
+  if (/BlockhashNotFound|blockhash.*(expired|not found)/i.test(detail))
+    return `${stage} did not go through: the transaction blockhash expired before broadcast. Nothing was sent and no SOL was spent. Simulate again, then sign promptly.`
+  if (/signature verification|SignatureVerificationFailed|invalid signature/i.test(detail))
+    return `${stage} did not go through: a required signature was missing or invalid, so the network rejected it in preflight. Nothing was sent and no SOL was spent. Simulate again and retry signing.`
+  if (/insufficient.*(lamports|funds)|InsufficientFundsForRent/i.test(detail))
+    return `${stage} did not go through: the wallet does not hold enough SOL for rent and fees. Nothing was sent. Top up, simulate again, then sign.`
+  if (/-32002|simulation failed/i.test(detail)) {
+    const log = logs.filter(l => /error|failed/i.test(l)).slice(-1)[0]
+    return `${stage} failed preflight simulation, so nothing was sent and no SOL was spent.${log ? ` Network said: ${log}` : ''} Simulate again to rebuild with a fresh blockhash, then sign promptly.`
+  }
+  return `${stage} did not complete: ${raw.slice(0, 240) || 'the RPC did not answer'}. Check the pool address before retrying; do not launch twice.`
+}
+
+/** Some wallets return a signed transaction with the config/mint partial
+ * signatures dropped or the message altered. Restore them: same message
+ * reuses the fresh partials, altered message is re-signed by the ephemeral
+ * config/mint keypairs. The wallet signature is kept as returned. */
+export async function repairSignedLaunch(raw: Uint8Array, fresh: PreparedLaunch): Promise<Uint8Array> {
+  const { VersionedTransaction } = await import('@solana/web3.js')
+  let tx: any
+  try { tx = VersionedTransaction.deserialize(raw) } catch { throw new Error('The wallet returned a transaction Sigillum could not read. Nothing was sent and no SOL was spent. Simulate again and retry signing.') }
+  const keys = tx.message.staticAccountKeys.map((k: any) => k.toBase58())
+  const walletIdx = keys.indexOf(fresh.walletAddress)
+  if (walletIdx === -1 || tx.signatures[walletIdx]?.every((b: number) => b === 0))
+    throw new Error('The wallet did not sign the launch transaction. Nothing was sent and no SOL was spent.')
+  const messageBytes = tx.message.serialize()
+  const sameMessage = messageBytes.length === fresh.messageBytes.length && messageBytes.every((b: number, i: number) => b === fresh.messageBytes[i])
+  for (const [signer, partial] of [[fresh.configSigner, fresh.partialSignatures[1]], [fresh.baseMintSigner, fresh.partialSignatures[2]]] as const) {
+    const idx = keys.indexOf(String(signer.address))
+    if (idx === -1) throw new Error('The wallet changed the launch transaction accounts. Nothing was sent and no SOL was spent. Simulate again and retry signing.')
+    if (sameMessage && partial) tx.signatures[idx] = partial
+    else {
+      const [dict] = await signer.signMessages([{ content: messageBytes }])
+      const sig = dict[String(signer.address)]
+      if (!sig) throw new Error('Sigillum could not restore a required partial signature. Nothing was sent and no SOL was spent.')
+      tx.signatures[idx] = sig
+    }
+  }
+  return new Uint8Array(tx.serialize())
 }
 
 /** Build + simulate the create-config-and-pool transaction. Nothing is
  * signed by the wallet and nothing is sent here. */
-export async function prepareLaunch(walletAddress: string, input: LaunchInput): Promise<PreparedLaunch> {
+async function buildLaunch(walletAddress: string, input: LaunchInput, config: any, baseMint: any): Promise<PreparedLaunch> {
   const errs = validateLaunchInput(input)
   if (errs.length) throw new Error(errs[0])
   const [kit, sdk] = await Promise.all([import('@solana/kit'), import('@meteora-ag/dynamic-bonding-curve-sdk')])
-  const { createSolanaRpc, address, createNoopSigner, generateKeyPairSigner, pipe, createTransactionMessage,
+  const { createSolanaRpc, address, createNoopSigner, pipe, createTransactionMessage,
     setTransactionMessageFeePayerSigner, setTransactionMessageLifetimeUsingBlockhash,
     appendTransactionMessageInstructions, partiallySignTransactionMessageWithSigners } = kit as any
   const rpc: any = createSolanaRpc(RPC)
   const client: any = new sdk.DynamicBondingCurveClient(rpc)
   const wallet = createNoopSigner(address(walletAddress))
-  const [config, baseMint] = await Promise.all([generateKeyPairSigner(), generateKeyPairSigner()])
   const decaySeconds = Math.round(input.decayMinutes * 60)
   const curveConfig = sdk.buildCurve({
     token: { tokenType: 0, tokenBaseDecimal: 6, tokenQuoteDecimal: 9, tokenAuthorityOption: 1, totalTokenSupply: input.supply, leftover: 0 },
@@ -262,10 +316,14 @@ export async function prepareLaunch(walletAddress: string, input: LaunchInput): 
   // Config + mint keypairs sign here; the wallet signature stays empty until
   // the creator signs in their own wallet.
   const partial = await partiallySignTransactionMessageWithSigners(message)
-  const wireBytes = encodeWireTransaction(Object.values(partial.signatures), partial.messageBytes)
+  // Explicit signer order: fee payer (wallet), config, mint. Never rely on
+  // dictionary iteration order for signature slots.
+  const partialSignatures = [walletAddress, String(config.address), String(baseMint.address)]
+    .map(a => partial.signatures[a] ? new Uint8Array(partial.signatures[a]) : null)
+  const wireBytes = encodeWireTransaction(partialSignatures, partial.messageBytes)
   if (wireBytes.length > 1232) throw new Error('Transaction too large to send. Shorten the name, symbol, or URI.')
   const sim = await rpc.simulateTransaction(toBase64(wireBytes), {
-    encoding: 'base64', sigVerify: false, replaceRecentBlockhash: true,
+    encoding: 'base64', sigVerify: false, replaceRecentBlockhash: false,
     accounts: { encoding: 'base64', addresses: [address(walletAddress)] },
   }).send()
   if (sim.value.err) {
@@ -279,15 +337,41 @@ export async function prepareLaunch(walletAddress: string, input: LaunchInput): 
     wireBytes, unitsConsumed: sim.value.unitsConsumed != null ? Number(sim.value.unitsConsumed) : null,
     estimatedCostLamports: after != null && balance > 0 ? balance - Number(after) : null,
     payerBalanceLamports: balance,
+    walletAddress, input, configSigner: config, baseMintSigner: baseMint,
+    messageBytes: new Uint8Array(partial.messageBytes), partialSignatures,
   }
 }
 
-/** Creator signs in their wallet; Sigillum broadcasts and confirms. */
+/** Build + simulate a launch with fresh ephemeral config/mint keypairs. */
+export async function prepareLaunch(walletAddress: string, input: LaunchInput): Promise<PreparedLaunch> {
+  const kit: any = await import('@solana/kit')
+  const [config, baseMint] = await Promise.all([kit.generateKeyPairSigner(), kit.generateKeyPairSigner()])
+  return buildLaunch(walletAddress, input, config, baseMint)
+}
+
+/** Creator signs in their wallet; Sigillum broadcasts and confirms. The
+ * transaction is rebuilt at sign time with the same config/mint keypairs
+ * (same pool) and a fresh blockhash, re-simulated, then the signed bytes
+ * are simulated with signature verification before broadcast. A stale
+ * blockhash from the on-screen simulation can no longer kill the launch. */
 export async function signAndSendLaunch(wallet: LaunchWallet, prepared: PreparedLaunch): Promise<string> {
+  const fresh = await buildLaunch(prepared.walletAddress, prepared.input, prepared.configSigner, prepared.baseMintSigner)
+  if (fresh.pool !== prepared.pool || fresh.config !== prepared.config || fresh.baseMint !== prepared.baseMint)
+    throw new Error('The rebuilt launch does not match the simulated pool. Nothing was sent and no SOL was spent. Simulate again.')
   const kit = await import('@solana/kit')
   const rpc: any = (kit as any).createSolanaRpc(RPC)
-  const raw = await wallet.signTransactionBytes(prepared.wireBytes)
-  const signature = await rpc.sendTransaction(toBase64(raw), { encoding: 'base64', preflightCommitment: 'confirmed' }).send()
+  const signed = await wallet.signTransactionBytes(fresh.wireBytes)
+  const raw = await repairSignedLaunch(signed, fresh)
+  try {
+    const sim = await rpc.simulateTransaction(toBase64(raw), {
+      encoding: 'base64', sigVerify: true, replaceRecentBlockhash: false,
+    }).send()
+    if (sim.value.err) throw Object.assign(new Error(`simulation failed: ${JSON.stringify(sim.value.err)}`), { context: { logs: sim.value.logs || [] } })
+  } catch (e: any) { throw new Error(humanLaunchError(e, 'Launch')) }
+  let signature: string
+  try {
+    signature = String(await rpc.sendTransaction(toBase64(raw), { encoding: 'base64', preflightCommitment: 'confirmed' }).send())
+  } catch (e: any) { throw new Error(humanLaunchError(e, 'Launch broadcast')) }
   for (let attempt = 0; attempt < 40; attempt++) {
     const status = await rpc.getSignatureStatuses([signature]).send()
     const s = status.value?.[0]

@@ -432,7 +432,7 @@ function LaunchScreen({ onLaunched }: { onLaunched: (pool: string, claims: Claim
                         {stage === 'signing' ? <Loader2 size={17} className="animate-spin"/> : <Rocket size={17}/>}Sign &amp; launch on mainnet</button>}
                 </>}
           </div>
-          <p className="mt-4 text-[12.5px] text-white/40">No wallet connected, nothing can be signed. Simulation sends nothing and spends nothing.</p>
+          <p className="mt-4 text-[12.5px] text-white/40">{walletAddr ? 'Signing rebuilds the same pool with a fresh blockhash and re-simulates before broadcast.' : 'No wallet connected, nothing can be signed.'} Simulation sends nothing and spends nothing.</p>
         </div>
       </motion.div>
       <WalletModal open={walletOpen} wallets={wallets} checking={checkingWallets} error={error} connectingName={connectingName}

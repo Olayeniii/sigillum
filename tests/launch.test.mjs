@@ -1,5 +1,5 @@
 import test from 'node:test'; import assert from 'node:assert';
-import { LAUNCH_DEFAULTS, validateLaunchInput, launchClaims, liquiditySplit, encodeWireTransaction, isUsableStandardWallet, wrapStandardWallet } from '../src/lib/launch.ts';
+import { LAUNCH_DEFAULTS, validateLaunchInput, launchClaims, liquiditySplit, encodeWireTransaction, isUsableStandardWallet, wrapStandardWallet, humanLaunchError } from '../src/lib/launch.ts';
 const ok = { ...LAUNCH_DEFAULTS, name: 'Example Token', symbol: 'EXT' };
 test('valid preset passes', () => assert.deepEqual(validateLaunchInput(ok), []));
 test('lock below DBC minimum rejected', () => assert.ok(validateLaunchInput({ ...ok, permanentLockPct: 5 }).length));
@@ -48,4 +48,13 @@ test('standard wallet without solana signing or v0 rejected', () => {
   assert.equal(isUsableStandardWallet(legacyOnly), false);
   const evm = fakeStandard('EVM'); evm.chains = ['eip155:1'];
   assert.equal(isUsableStandardWallet(evm), false);
+});
+test('RPC simulation failure decoded human, no raw -32002', () => {
+  const msg = humanLaunchError(new Error('Solana error #-32002; simulation failed'));
+  assert.match(msg, /nothing was sent and no SOL was spent/);
+  assert.match(msg, /fresh blockhash/);
+  assert.doesNotMatch(msg, /-32002/);
+});
+test('expired blockhash decoded human', () => {
+  assert.match(humanLaunchError(new Error('BlockhashNotFound')), /blockhash expired/);
 });
