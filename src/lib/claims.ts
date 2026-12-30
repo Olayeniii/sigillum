@@ -3,6 +3,7 @@ export interface ClaimInput { lockedPct: number; creatorFeePct: number; migratio
 export interface ConfigFacts {
   source: 'live' | 'sample'
   pool?: string; config?: string; baseMint?: string; quoteMint?: string; creator?: string
+  tokenName?: string; tokenSymbol?: string
   permanentLockedPct: number; vestingLockedPct: number; claimablePct: number
   vestingNote: string
   creatorTradingFeePct: number

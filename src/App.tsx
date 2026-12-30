@@ -66,8 +66,12 @@ function ReceiptCard({ facts, results, detailed }: { facts: ConfigFacts; results
             <img src="/meteora-logo-on-dark.svg" alt="Meteora" className="h-7 object-contain"/>
             <span className="text-[10px] tracking-[.14em] bg-white/10 rounded-full px-2.5 py-1 text-white/70">{live ? 'LIVE READ' : 'SAMPLE'}</span>
           </div>
-          <div className="mt-4 text-[11px] text-white/45 tracking-[.14em]">{live ? 'DBC POOL' : 'TOKEN'}</div>
-          <div className="font-semibold f-mono text-[14px]">{live ? short(facts.pool) : '$SAMPLE'}</div>
+          <div className="mt-4 text-[11px] text-white/45 tracking-[.14em]">TOKEN</div>
+          <div className="font-semibold text-[17px] leading-snug break-words">
+            {live ? (facts.tokenName || short(facts.baseMint)) : '$SAMPLE'}
+            {live && facts.tokenSymbol && <span className="text-[#B79B68] font-medium"> ${facts.tokenSymbol}</span>}
+          </div>
+          {live && <div className="mt-2.5 text-[11px] text-white/45 tracking-[.14em]">DBC POOL<div className="font-semibold f-mono text-[14px] tracking-normal text-white mt-0.5">{short(facts.pool)}</div></div>}
           <p className="mt-2 text-[10.5px] leading-snug text-white/35">Meteora logo from official brand kit. Not endorsed by Meteora.</p>
         </div>
         {[['Pool', short(facts.pool)], ['Config', short(facts.config)], ['Base mint', short(facts.baseMint)], ['Quote mint', facts.quoteSymbol], ['Graduation', facts.isMigrated == null ? 'Unknown' : facts.isMigrated ? 'Migrated' : 'Not graduated']].map(([k, v]) => (
@@ -202,6 +206,10 @@ export default function App() {
               </div>
               <h2 className="f-serif text-[34px] mt-8">Launch Claim Receipt</h2>
               <p className="text-[#171D27]/60 mt-1">Declared claims against the actual Meteora DBC configuration.</p>
+              {facts.source === 'live' && (facts.tokenName || facts.tokenSymbol) && (
+                <p className="mt-3 text-[15px]"><span className="text-[11px] tracking-[.14em] text-[#171D27]/45 mr-2">TOKEN</span>
+                  <span className="font-semibold">{facts.tokenName || short(facts.baseMint)}</span>
+                  {facts.tokenSymbol && <span className="text-[#8a744a] font-medium"> ${facts.tokenSymbol}</span>}</p>)}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mt-7 text-[13px]">
                 {[['Pool', short(facts.pool)], ['Config', short(facts.config)], ['Base mint', short(facts.baseMint)], ['Read', facts.source === 'live' ? facts.readAt.slice(0, 10) : 'Sample']].map(([k, v]) => (
                   <div key={k}><p className="text-[11px] tracking-[.14em] text-[#171D27]/45">{k.toUpperCase()}</p><p className="f-mono mt-1">{v}</p></div>))}

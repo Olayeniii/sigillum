@@ -1,4 +1,54 @@
 import type { ConfigFacts } from './claims'
+import { parseMetaplexMetadata, parseToken2022Mint, parseTokenMetadataAccount, type TokenMetadata } from './metadata'
+
+const METAPLEX_PROGRAM = 'metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s'
+const TOKEN_2022_PROGRAM = 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb'
+
+/** Token name/symbol for the base mint: Metaplex metadata PDA first, then
+ * Token-2022 TokenMetadata / MetadataPointer. Read-only; any failure returns
+ * {} so the receipt falls back to the short mint. Never guessed. */
+async function readTokenMetadata(clients: any[], kit: any, baseMint: string): Promise<TokenMetadata> {
+  const { address, getProgramDerivedAddress, getAddressEncoder, getAddressDecoder } = kit
+  const fetchAccount = async (addr: string) => {
+    for (const { rpc } of clients) {
+      try {
+        const r = await rpc.getAccountInfo(address(addr), { encoding: 'base64' }).send()
+        if (r?.value) {
+          const bin = atob(r.value.data[0])
+          return { owner: String(r.value.owner), data: Uint8Array.from(bin, c => c.charCodeAt(0)) }
+        }
+      } catch { /* try next RPC */ }
+    }
+    return null
+  }
+  try {
+    const enc = getAddressEncoder()
+    const [pda] = await getProgramDerivedAddress({
+      programAddress: address(METAPLEX_PROGRAM),
+      seeds: [new TextEncoder().encode('metadata'), enc.encode(address(METAPLEX_PROGRAM)), enc.encode(address(baseMint))],
+    })
+    const meta = await fetchAccount(String(pda))
+    if (meta?.owner === METAPLEX_PROGRAM) {
+      const parsed = parseMetaplexMetadata(meta.data)
+      if (parsed) return parsed
+    }
+    const mint = await fetchAccount(baseMint)
+    if (mint?.owner === TOKEN_2022_PROGRAM) {
+      const { metadata, pointer } = parseToken2022Mint(mint.data)
+      if (metadata) return metadata
+      if (pointer) {
+        const pointed = await fetchAccount(getAddressDecoder().decode(pointer))
+        if (pointed) {
+          const parsed = pointed.owner === METAPLEX_PROGRAM
+            ? parseMetaplexMetadata(pointed.data)
+            : parseTokenMetadataAccount(pointed.data)
+          if (parsed) return parsed
+        }
+      }
+    }
+  } catch { /* metadata is display only; verdicts never depend on it */ }
+  return {}
+}
 
 // PublicNode first: fast + CORS-open for getAccountInfo. api.mainnet-beta rate-limits
 // browser IPs (429) and was swallowed as "not found". It stays as fallback, and is
@@ -15,9 +65,10 @@ const num = (v: any) => Number(v ?? 0)
 export async function readLaunch(addressInput: string): Promise<ConfigFacts> {
   const addr = addressInput.trim()
   if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(addr)) throw new Error('That does not look like a Solana address.')
-  const [{ createSolanaRpc, address }, { DynamicBondingCurveClient }] = await Promise.all([
+  const [kit, { DynamicBondingCurveClient }] = await Promise.all([
     import('@solana/kit'), import('@meteora-ag/dynamic-bonding-curve-sdk'),
   ])
+  const { createSolanaRpc, address } = kit
   const clients = RPCS.map((u) => { const rpc: any = createSolanaRpc(u); return { rpc, client: new DynamicBondingCurveClient(rpc) as any } })
   const target = address(addr as any)
   let rpcErrors = 0
@@ -57,9 +108,15 @@ export async function readLaunch(addressInput: string): Promise<ConfigFacts> {
     : ''
   const bf = cfg.poolFees.baseFee
   let slot: number | undefined
-  try { slot = Number(await rpc.getSlot().send()) } catch { slot = undefined }
+  const baseMint = ps ? String(ps.baseMint) : undefined
+  const [slotResult, tokenMeta] = await Promise.all([
+    rpc.getSlot().send().then((s: any) => Number(s)).catch(() => undefined),
+    baseMint ? readTokenMetadata(clients, kit, baseMint) : Promise.resolve({} as TokenMetadata),
+  ])
+  slot = slotResult
   return {
-    source: 'live', pool: poolAddr, config: cfgAddr, baseMint: ps ? String(ps.baseMint) : undefined,
+    source: 'live', pool: poolAddr, config: cfgAddr, baseMint,
+    tokenName: tokenMeta.name, tokenSymbol: tokenMeta.symbol,
     quoteMint, creator: ps ? String(ps.creator) : undefined,
     permanentLockedPct: num(cfg.partnerPermanentLockedLiquidityPercentage) + num(cfg.creatorPermanentLockedLiquidityPercentage),
     vestingLockedPct: vesting(cfg.partnerLiquidityVestingInfo) + vesting(cfg.creatorLiquidityVestingInfo),
