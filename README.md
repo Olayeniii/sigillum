@@ -1,53 +1,220 @@
-# Sigillum — Launch Claim Receipts for Meteora
+<p align="center">
+  <img src="public/logo-mark.png" alt="Sigillum seal mark" width="96">
+</p>
 
-Paste a Meteora DBC pool, config, or token address. Sigillum reads the actual
-on-chain PoolConfig (official `@meteora-ag/dynamic-bonding-curve-sdk`, read-only,
-public Solana RPC) and receipts fixed claims: TRUE, FALSE, or UNKNOWN.
-Unknown stays unknown. A verified claim is not a safe token.
+<h1 align="center">Sigillum</h1>
 
-Fixed claims: locked liquidity %, creator trading-fee share %, anti-sniper
-fee decay, mint authority revoked, migration quote threshold, plus
-"team won't sell" which is always UNKNOWN (not in config).
-Signature: The Shortfall bar — solid is config, outline is claim, the empty
-space is the shortfall.
+<p align="center">
+  <strong>Launch it locked. Prove it after.</strong><br>
+  Launch claim receipts for Meteora DBC: launch with the claims written into
+  the config, or paste any launch and check its claims against the config.
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Meteora-DBC-B79B68" alt="Meteora DBC">
+  <img src="https://img.shields.io/badge/Solana-mainnet-171D27" alt="Solana mainnet">
+  <img src="https://img.shields.io/badge/verdicts-TRUE%20%2F%20FALSE%20%2F%20UNKNOWN-668A73" alt="TRUE, FALSE, UNKNOWN verdicts">
+  <img src="https://img.shields.io/badge/tests-19%2F19-171D27" alt="Tests 19 of 19">
+</p>
+
+<p align="center">
+  <a href="https://sigillum.iyforge.xyz"><strong>Live app</strong></a> ·
+  <a href="https://sigillum.iyforge.xyz/?s=launch"><strong>Launch with a receipt</strong></a> ·
+  <a href="#proof-a-real-pool-read-live">Proof</a> ·
+  <a href="#how-to-run">How to run</a> ·
+  <a href="#honest-limits">Honest limits</a>
+</p>
+
+---
+
+## The problem
+
+Every token launch says the same things: liquidity locked, anti-sniper fees,
+fair creator fees, mint revoked. On Meteora DBC those promises live or die in
+one on-chain PoolConfig, and almost nobody reads it before buying.
+
+So "liquidity is 100% locked" can sit on a launch page while the config locks
+11% and leaves 89% claimable after graduation. The claim sounds safe. The
+config tells a different story. Honest creators have the mirror problem: their
+claims are true, but they have nothing to show for it except adjectives.
+
+Sigillum closes both sides of that gap. Creators launch with the claims
+written into the config itself. Anyone can then read that config back and get
+a receipt: each claim, what the config actually says, and a verdict of TRUE,
+FALSE, or UNKNOWN. Unknown stays unknown, never guessed. A verified claim is
+not a safe token.
+
+## What Sigillum does
+
+### 1. Verify a launch
+
+Paste a Meteora DBC pool, config, or token address and state the claims being
+made. Sigillum reads the actual PoolConfig from Solana mainnet through the
+official `@meteora-ag/dynamic-bonding-curve-sdk`, resolves the token name and
+symbol from mint metadata, and receipts six fixed claims. The Shortfall bar
+shows the locked-liquidity gap at a glance: solid is config, outline is
+claim, and the empty space is the shortfall. No wallet connection is needed,
+and a failed RPC read issues no verdict at all.
+
+![Live mainnet receipt for AGENT8: 89 points short, three FALSE verdicts](readme-assets/receipt-live.png)
+
+*Live read, not a sample: AGENT8 claiming 100% locked reads 11% locked and
+89% claimable. See [Proof](#proof-a-real-pool-read-live).*
+
+### 2. Launch with a receipt
+
+The Launch screen is launchpad tech for creators. Connect any Solana wallet
+(Jupiter, Phantom, Solflare, Backpack, Glow, or any Wallet Standard wallet),
+set the token name, symbol, and supply, and set the claims the config must
+keep: permanent lock %, creator fee share cap, anti-sniper fee decay, and
+graduation threshold. Sigillum builds the Meteora DBC config and pool
+creation transaction and simulates it first, so the exact SOL cost is on
+screen before anything is signed. The creator signs in their own wallet;
+Sigillum never holds keys and never launches a token itself. Once the launch
+confirms, the new pool is read back through the same verifier and receipted,
+so the proof exists from the first block.
+
+![Sigillum launch flow: claims set in the config, wallet picker, simulate before signing](readme-assets/launch-live.png)
+
+Mainnet launch is irreversible and spends real SOL on rent and fees. The UI
+says so, in those words, before signing.
+
+### 3. The Sigillum Seal (roadmap)
+
+A receipt should travel further than this app. The Seal is the planned
+shareable form: a public receipt link and badge a creator can put beside
+their launch anywhere in the Meteora ecosystem, carrying the pool, the
+verdicts, and the slot they were read at, so anyone can re-verify instead of
+trusting a screenshot. An optional on-chain attestation is planned after
+that, anchoring the receipt hash in a transaction the creator pays for.
+Neither is live yet; both are listed here so the direction is plain.
+
+## What Sigillum checks
+
+| Claim | Config field | Verdict rule |
+| --- | --- | --- |
+| Locked liquidity % | Partner and creator permanent-locked % plus initialized liquidity vesting % | Claimable % is shown, never hidden |
+| Creator trading-fee share % | `creator_trading_fee_percentage` | The creator share of bonding-curve trading fees, not the fee itself |
+| Anti-sniper fee decay | `pool_fees.base_fee` scheduler mode and factors | Zero factors means a constant fee. The deprecated rate-limiter mode is never relabelled as decay |
+| Mint authority revoked | `token_update_authority` | Immutable is TRUE, mint-retained is FALSE, update-only is UNKNOWN |
+| Migration threshold | `migration_quote_threshold` | Converted only for known quote mints (SOL, USDC), otherwise UNKNOWN |
+| "Team won't sell" | Not in config | Always UNKNOWN. Intent is not a config field |
+
+Every verdict names the config field behind it, so a result can be checked
+instead of trusted.
+
+## Proof: a real pool, read live
+
+Read from Solana mainnet with the official Meteora DBC SDK. This is the
+receipt in the screenshot above.
+
+- Token: AGENT8 ($AGENT8), name and symbol resolved from mint metadata
+- Pool: `A95th9YTiZrGYRsZ4eBXLvMLpr7pfqPVWwY1LFQ8f27U`
+- Config: `7wr6arSoaxQEppcSakvouxpKF9bfcYLCRRn4HNMxj2cZ`
+- Permanent locked: 0%
+- Creator vesting: 11%, one-day cliff
+- Claimable: **89%**
+- Creator trading-fee share: 100%
+- Base fee: constant 0.25%, no decay
+- Token authority: immutable
+- Migration threshold: 12 SOL, migrated
+
+Against a claim of "liquidity is 100% locked", the receipt says **FALSE**, 89
+points short. The creator-fee and anti-sniper claims are FALSE too; mint
+revoked and graduation are TRUE; "team won't sell" stays UNKNOWN. Try it from
+the Verify screen with "Try a real mainnet DBC pool".
+
+Launch proof, without spending anything: a mainnet simulation of the default
+launch preset (90% permanent lock, 50% creator fee share, 20% anti-sniper
+fee decaying to 0.25% over 10 minutes, 85 SOL graduation) succeeds with an
+estimated cost of about **0.0184 SOL**. Simulation sends nothing and spends
+nothing; the same estimate is shown to the creator before they sign.
+
+## Who it serves
+
+- **Buyers** checking a launch before they buy, in seconds, with no wallet.
+- **Honest creators** who want their claims to carry proof, and a launch
+  flow that writes those claims into the config in the first place.
+- **Launchpads and the wider Meteora ecosystem**, where a receipt beside a
+  launch beats a promise on a landing page.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    subgraph Browser["Sigillum (static React app, no backend)"]
+        Verify["Verify screen"]
+        Launch["Launch screen"]
+        Claims["Claim verdicts<br/>TRUE / FALSE / UNKNOWN"]
+        Receipt["Receipt + Shortfall bar"]
+    end
+    RPC["Public Solana RPC<br/>(read-only, with fallback)"]
+    SDK["Official Meteora DBC SDK"]
+    Wallet["Creator wallet<br/>Wallet Standard"]
+    Chain["Solana mainnet<br/>DBC config + pool"]
+
+    Verify --> SDK --> RPC --> Chain
+    RPC --> Claims --> Receipt
+    Launch -->|"build + simulate"| SDK
+    Launch -->|"sign"| Wallet --> Chain
+    Chain -->|"read back after launch"| Verify
+```
+
+- **Static frontend, no backend.** React, TypeScript, Vite, Tailwind CSS,
+  Motion, Lucide. No server holds keys, sessions, or user data.
+- **Reads** go from the browser to public Solana RPC endpoints through the
+  official `@meteora-ag/dynamic-bonding-curve-sdk`, with a fallback endpoint
+  if the first fails. Token name and symbol come from Metaplex or Token-2022
+  metadata; missing metadata falls back to the mint address, never a guess.
+- **Verdicts** are computed locally from the decoded PoolConfig by a small,
+  unit-tested claim engine. Sample data is labelled SAMPLE everywhere and is
+  never presented as a live read.
+- **Launch** builds the DBC config and pool creation transaction in the
+  browser, simulates it against mainnet to price it, and hands it to the
+  creator's wallet to sign via Wallet Standard discovery, with
+  injected-provider fallback. Signed bytes are broadcast, confirmation is
+  polled, and the pool is read back through the verifier.
 
 ## How to run
-Prerequisites: Node 18+, npm. No secrets or environment variables required.
-Reads use the public Solana mainnet RPC endpoint.
+
+Prerequisites: Node 18 or newer, npm. No secrets and no environment variables
+are required.
 
 ```bash
 npm install
 npm run dev        # http://localhost:5199
-npm test           # claim-verdict unit tests
+npm test           # claim, metadata, and launch unit tests
 npm run build      # typecheck + production build to dist/
 npm run preview    # serve the production build
-node shoot.mjs     # screenshots to shots/ (needs Playwright chromium)
 ```
 
-Try a real mainnet DBC pool from the Verify screen ("Try a real mainnet DBC
-pool"), or open `/?demo=real`. Sample data is labelled SAMPLE everywhere and
-is never presented as a live read. A failed RPC read issues no verdict.
-
-## Launch with a receipt
-
-The Launch screen (`/?s=launch`) is launchpad tech for creators: connect a Solana wallet (Jupiter, Phantom, Solflare, Backpack, Glow or any
-Wallet Standard wallet), set token name/symbol/supply and the claims the config
-must keep (permanent lock %, creator fee share cap, anti-sniper fee decay,
-graduation SOL), simulate the Meteora DBC config + pool creation to see the
-exact SOL cost, then sign in your own wallet. Sigillum builds and simulates
-the transaction; it never holds keys and never launches a token itself.
-After confirmation the new pool is read back through the same verifier and
-receipted. Mainnet launch is irreversible and spends real SOL on rent and
-fees; the UI says so before signing.
-
-## Deploy
-Static site: deploy `dist/` to any static host (Vercel config included).
-No backend, no keys held. Wallet connection uses Wallet Standard discovery with injected-provider fallback.
+Open the Verify screen and use "Try a real mainnet DBC pool", or paste any
+DBC pool, config, or token address. The Launch screen is at `/?s=launch`;
+connecting a wallet and simulating costs nothing, signing launches for real.
 
 ## Honest limits
-- Quote-threshold conversion only for known quote mints (SOL, USDC);
-  other quote mints return UNKNOWN for that claim.
-- Locked % = permanent locked + initialized liquidity vesting at migration;
-  vesting schedule is named in the receipt. Day-one locked can differ.
-- Token authority update-only modes are UNKNOWN for "mint revoked".
-- Rate-limiter fee mode is deprecated and never relabelled as fee decay.
+
+- A verified claim is not a safe token. Sigillum receipts config claims; it
+  does not judge the team, the market, or the price.
+- Locked % is permanent locked plus initialized liquidity vesting at
+  migration, with the vesting schedule named in the receipt. Day-one locked
+  can differ from the at-migration figure.
+- Migration threshold conversion covers known quote mints (SOL, USDC). Other
+  quote mints return UNKNOWN for that claim.
+- Token authority update-only modes are UNKNOWN for "mint revoked", because
+  the config alone does not prove mint authority state.
+- The deprecated rate-limiter fee mode is never relabelled as fee decay.
+- Public RPC endpoints rate-limit. A failed read retries on the fallback and
+  then fails honestly with no verdict, rather than guessing.
+- Launch depends on the creator's wallet supporting Wallet Standard signing
+  or an injected provider. On a phone, the page must be opened inside the
+  wallet app's browser for the wallet to be detected.
+- The Sigillum Seal and on-chain attestation are roadmap, not live features.
+
+## Builder
+
+Built by **Ifeolayeni**, Founder and Builder at DESK, building since 2022.
+Find her on X at [@lordhegambit](https://x.com/lordhegambit).
+
+Meteora logo shown in the app is from the official Meteora brand kit.
+Sigillum is an independent tool and is not endorsed by Meteora.
