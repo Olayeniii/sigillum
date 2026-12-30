@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from 'react'
 import { motion } from 'motion/react'
-import { ArrowRight, Check, X, HelpCircle, Link2, ShieldCheck, Copy, Download, Printer, Loader2, AlertTriangle, ExternalLink } from 'lucide-react'
+import { ArrowRight, Check, X, HelpCircle, Link2, ShieldCheck, Copy, Download, Printer, Loader2, AlertTriangle, ExternalLink, Wallet, Rocket } from 'lucide-react'
 import { evaluateClaims, SAMPLE_FACTS, REAL_EXAMPLE_POOL, type ClaimInput, type ClaimResult, type ConfigFacts, type Verdict } from './lib/claims'
 import { readLaunch } from './lib/dbc'
+import { LAUNCH_DEFAULTS, validateLaunchInput, launchClaims, detectWallets, prepareLaunch, signAndSendLaunch, type LaunchInput, type InjectedWallet, type PreparedLaunch } from './lib/launch'
 
-type Screen = 'verify' | 'result' | 'receipt' | 'methodology'
+type Screen = 'verify' | 'launch' | 'result' | 'receipt' | 'methodology'
 const vc = (v: Verdict) => v === 'TRUE' ? '#668A73' : v === 'FALSE' ? '#C2543F' : '#87909D'
 const VIcon = ({ v }: { v: Verdict }) => v === 'TRUE' ? <Check size={13} strokeWidth={3}/> : v === 'FALSE' ? <X size={13} strokeWidth={3}/> : <HelpCircle size={13} strokeWidth={2.5}/>
 const fade = (d = 0) => ({ initial: { opacity: 0, y: 16 }, animate: { opacity: 1, y: 0 }, transition: { duration: .65, delay: d, ease: [0.22, 1, 0.36, 1] as any } })
@@ -90,6 +91,114 @@ function ReceiptCard({ facts, results, detailed }: { facts: ConfigFacts; results
   )
 }
 
+function LaunchScreen({ onLaunched }: { onLaunched: (pool: string, claims: ClaimInput) => void }) {
+  const [form, setForm] = useState<LaunchInput>(LAUNCH_DEFAULTS)
+  const [wallet, setWallet] = useState<InjectedWallet | null>(null)
+  const [walletAddr, setWalletAddr] = useState('')
+  const [prepared, setPrepared] = useState<PreparedLaunch | null>(null)
+  const [stage, setStage] = useState<'idle' | 'connecting' | 'simulating' | 'signing' | 'done'>('idle')
+  const [error, setError] = useState('')
+  const [signature, setSignature] = useState('')
+  const errors = validateLaunchInput(form)
+  const set = (k: keyof LaunchInput, v: string) => {
+    setPrepared(null); setError('')
+    setForm(f => ({ ...f, [k]: ['name', 'symbol', 'uri'].includes(k) ? v : Number(v) || 0 }))
+  }
+  async function connect() {
+    setError(''); setStage('connecting')
+    try {
+      const wallets = detectWallets()
+      if (!wallets.length) throw new Error('No Solana wallet found. Install Phantom or Solflare, then reload.')
+      const w = wallets[0]
+      const res = await w.connect()
+      setWallet(w); setWalletAddr(String(res.publicKey?.toString() || w.publicKey?.toString() || ''))
+    } catch (e: any) { setError(e?.message || 'Wallet connection was declined.') }
+    finally { setStage('idle') }
+  }
+  async function simulate() {
+    if (!walletAddr || errors.length) return
+    setError(''); setStage('simulating')
+    try { setPrepared(await prepareLaunch(walletAddr, form)) }
+    catch (e: any) { setError(e?.message || 'Simulation failed. Nothing was sent.') }
+    finally { setStage('idle') }
+  }
+  async function launch() {
+    if (!wallet || !prepared) return
+    setError(''); setStage('signing')
+    try {
+      const sig = await signAndSendLaunch(wallet, prepared)
+      setSignature(sig); setStage('done')
+      onLaunched(prepared.pool, launchClaims(form))
+    } catch (e: any) { setError(e?.message || 'Launch did not complete.'); setStage('idle') }
+  }
+  const field = (k: keyof LaunchInput, label: string, hint: string, type = 'text') => (
+    <label className="block text-[11px] tracking-[.08em] text-white/45">{label.toUpperCase()}
+      <input type={type} inputMode={type === 'number' ? 'decimal' : undefined} value={String(form[k])} onChange={e => set(k, e.target.value)}
+        className="mt-1.5 w-full rounded-xl bg-[#10141D] border border-white/10 px-3 h-11 text-white text-[15px] outline-none focus:border-[#B79B68]"/>
+      <span className="block mt-1 text-[11.5px] tracking-normal text-white/35 normal-case">{hint}</span>
+    </label>)
+  const cost = prepared?.estimatedCostLamports != null ? (prepared.estimatedCostLamports / 1e9).toFixed(4) : null
+  return (
+    <div className="grid grid-cols-1 lg:grid-cols-[1.05fr_.95fr] gap-9 lg:gap-16">
+      <motion.div {...fade()}>
+        <p className="text-[#B79B68] text-[13px] font-medium tracking-[.18em]">LAUNCH WITH A RECEIPT · METEORA DBC MAINNET</p>
+        <h1 className="mt-4 text-white text-[42px] lg:text-[58px] leading-[1.04] font-medium tracking-[-0.02em]">Launch it locked.<br/><span className="f-serif italic font-normal text-[#B79B68]">Prove it after.</span></h1>
+        <p className="mt-5 text-[#C9CBD2] text-[17px] leading-[1.55] max-w-[490px]">Create a Meteora DBC config and pool from your own wallet, with the claims written into the config: permanent lock, creator fee cap, anti-sniper decay, graduation threshold. The moment it lands, Sigillum reads the pool back and issues the receipt.</p>
+        <div className="mt-6 rounded-[16px] border border-[#D66A60]/40 bg-[#D66A60]/[.08] p-4 text-[13.5px] leading-[1.55] text-[#F0C9C2] flex gap-3 max-w-[520px]">
+          <AlertTriangle size={18} className="shrink-0 mt-0.5"/>
+          <p><strong className="text-white">Mainnet, irreversible.</strong> Signing creates a real token and pool and spends real SOL on rent and fees. The config cannot be edited after. Sigillum never holds your keys; your wallet signs. A receipt proves config claims, not that a token is safe.</p>
+        </div>
+        <ol className="mt-6 space-y-2 text-[14px] text-white/60 max-w-[520px]">
+          {['Connect Phantom or Solflare', 'Set the claims the config must keep', 'Simulate: see the exact SOL cost before signing', 'Sign in your wallet, then read the receipt'].map((s, i) => (
+            <li key={s} className="flex gap-3"><span className="f-mono text-[#B79B68]">{i + 1}</span>{s}</li>))}
+        </ol>
+      </motion.div>
+      <motion.div {...fade(.12)}>
+        <div className="rounded-[20px] bg-white/[.06] border border-white/10 backdrop-blur-md p-6 shadow-[0_30px_80px_-30px_rgba(0,0,0,.8)]">
+          <div className="grid grid-cols-2 gap-3">
+            {field('name', 'Token name', 'Written to token metadata')}
+            {field('symbol', 'Symbol', '1-10 letters or numbers')}
+          </div>
+          <div className="mt-3">{field('uri', 'Metadata URI', 'Logo or metadata JSON URL')}</div>
+          <div className="mt-3 grid grid-cols-2 gap-3">
+            {field('supply', 'Total supply', '6 decimals, immutable authority', 'number')}
+            {field('graduationSol', 'Graduates at (SOL)', 'Migration quote threshold', 'number')}
+            {field('permanentLockPct', 'Permanent lock %', 'Claim: liquidity locked', 'number')}
+            {field('creatorFeePct', 'Creator fee share %', 'Claim: creator fee cap', 'number')}
+            {field('startFeePct', 'Anti-sniper start fee %', 'Cliff fee at launch', 'number')}
+            {field('endFeePct', 'Decays to %', `Over ${form.decayMinutes} minutes`, 'number')}
+          </div>
+          <div className="mt-3">{field('decayMinutes', 'Decay window (minutes)', 'Exponential fee scheduler', 'number')}</div>
+          {errors.length > 0 && (form.name || form.symbol) && <p className="mt-3 text-[13px] text-[#E8A49A]">{errors[0]}</p>}
+          {error && <p role="alert" className="mt-3 text-[13.5px] text-[#E8A49A] flex gap-2"><AlertTriangle size={16} className="shrink-0"/>{error}</p>}
+          {prepared && stage !== 'done' && (
+            <div className="mt-4 rounded-xl bg-[#10141D] border border-[#668A73]/40 p-4 text-[13.5px] text-white/75 space-y-1.5">
+              <p className="text-[#9DBFA8] font-semibold flex items-center gap-2"><Check size={15}/>Simulation passed on mainnet</p>
+              <p>Estimated cost: <strong className="text-white">{cost ? `${cost} SOL` : 'rent + fees'}</strong> · wallet balance {(prepared.payerBalanceLamports / 1e9).toFixed(4)} SOL{prepared.unitsConsumed ? ` · ${prepared.unitsConsumed.toLocaleString()} compute units` : ''}</p>
+              <p className="f-mono text-[12px] text-white/50">pool {short(prepared.pool)} · config {short(prepared.config)} · mint {short(prepared.baseMint)}</p>
+              <p>Receipt will check: {form.permanentLockPct}% locked, creator fee at most {form.creatorFeePct}%, graduates at {form.graduationSol} SOL.</p>
+            </div>)}
+          {stage === 'done' && <p className="mt-4 text-[13.5px] text-[#9DBFA8]">Launched. Reading the pool back for its receipt… <span className="f-mono text-[12px]">{short(signature)}</span></p>}
+          <div className="mt-5 flex flex-wrap gap-3">
+            {!walletAddr
+              ? <button onClick={connect} disabled={stage !== 'idle'} className="rounded-full bg-[#B79B68] disabled:opacity-50 text-[#171D27] px-6 h-[52px] font-semibold flex items-center gap-2">
+                  {stage === 'connecting' ? <Loader2 size={17} className="animate-spin"/> : <Wallet size={17}/>}Connect wallet</button>
+              : <>
+                  <span className="rounded-full border border-white/15 text-white/70 px-4 h-[52px] flex items-center gap-2 text-[13.5px]"><Wallet size={15}/>{wallet?.name} {short(walletAddr)}</span>
+                  {!prepared
+                    ? <button onClick={simulate} disabled={stage !== 'idle' || errors.length > 0} className="rounded-full bg-[#B79B68] disabled:opacity-50 text-[#171D27] px-6 h-[52px] font-semibold flex items-center gap-2">
+                        {stage === 'simulating' ? <Loader2 size={17} className="animate-spin"/> : <ShieldCheck size={17}/>}Simulate launch</button>
+                    : <button onClick={launch} disabled={stage !== 'idle'} className="rounded-full bg-[#D66A60] disabled:opacity-50 text-white px-6 h-[52px] font-semibold flex items-center gap-2">
+                        {stage === 'signing' ? <Loader2 size={17} className="animate-spin"/> : <Rocket size={17}/>}Sign &amp; launch on mainnet</button>}
+                </>}
+          </div>
+          <p className="mt-4 text-[12.5px] text-white/40">No wallet connected, nothing can be signed. Simulation sends nothing and spends nothing.</p>
+        </div>
+      </motion.div>
+    </div>
+  )
+}
+
 export default function App() {
   const params = new URLSearchParams(location.search)
   const [screen, setScreen] = useState<Screen>((params.get('s') as Screen) || 'verify')
@@ -127,8 +236,8 @@ export default function App() {
         <header className="relative z-10 flex justify-center px-4 pt-6">
           <nav aria-label="Primary" className="flex items-center gap-5 sm:gap-7 rounded-full border border-white/12 bg-white/[.05] backdrop-blur-md pl-4 pr-2 py-2 shadow-[0_18px_50px_-20px_rgba(0,0,0,.8)]">
             <button onClick={() => setScreen('verify')} className="flex items-center gap-2.5"><img src="/logo-mark.png" alt="" className="w-8 h-8 object-contain"/><span className="text-white font-semibold tracking-[.18em] text-[13px]">SIGILLUM</span></button>
-            {nav('verify', 'Verify')}{nav('result', 'Result')}{nav('receipt', 'Receipts')}{nav('methodology', 'Methodology')}
-            <button onClick={() => setScreen('verify')} className="rounded-full bg-[#B79B68] text-[#171D27] text-[13.5px] font-semibold px-5 h-10 hover:bg-[#c8ab7a]">Verify launch</button>
+            {nav('verify', 'Verify')}{nav('launch', 'Launch')}{nav('result', 'Result')}{nav('receipt', 'Receipts')}{nav('methodology', 'Methodology')}
+            <button onClick={() => setScreen(screen === 'launch' ? 'verify' : 'launch')} className="rounded-full bg-[#B79B68] text-[#171D27] text-[13.5px] font-semibold px-5 h-10 hover:bg-[#c8ab7a]">{screen === 'launch' ? 'Verify launch' : 'Launch with receipt'}</button>
           </nav>
         </header>
 
@@ -170,7 +279,12 @@ export default function App() {
             </motion.div>
           </div>
         )}
-        {screen !== 'verify' && (
+        {screen === 'launch' && (
+          <div className="relative z-10 max-w-[1180px] mx-auto px-6 lg:px-10 pt-10 lg:pt-14 pb-12">
+            <LaunchScreen onLaunched={(pool, claims) => { setAddress(pool); setInput(claims); verify(pool) }}/>
+          </div>
+        )}
+        {screen !== 'verify' && screen !== 'launch' && (
           <div className="relative z-10 max-w-[1180px] mx-auto px-6 lg:px-10 pt-10 pb-10">
             <p className="text-[#B79B68] text-[13px] font-medium tracking-[.18em]">{screen.toUpperCase()}</p>
             <h1 className="mt-3 text-white text-[38px] lg:text-[52px] leading-[1.05] font-medium tracking-[-0.02em]">
@@ -186,6 +300,17 @@ export default function App() {
       {(screen === 'verify' || screen === 'result') && <Shortfall r={lockedResult}/>}
 
       <main className="max-w-[1180px] mx-auto px-6 lg:px-10 py-8 pb-14">
+        {screen === 'launch' && (
+          <div className="grid lg:grid-cols-3 gap-6">
+            {[['Config first, claims inside', 'Permanent lock, creator fee share, fee decay and graduation threshold are written into the Meteora DBC PoolConfig at creation. They are not marketing copy; anyone can read them.'],
+              ['Your wallet, your token', 'Sigillum builds the transaction and simulates it. Your Phantom or Solflare signs it. No keys are handed over, and no token is launched for you.'],
+              ['Receipt immediately after', 'Once confirmed, Sigillum reads the new pool back through the same verifier and receipts every claim. Locked, fee cap and graduation should read TRUE; team intent stays UNKNOWN.']]
+              .map(([t, d]) => (
+              <article key={t} className="bg-white rounded-[16px] border border-[#171D27]/[.07] p-6 shadow-[0_12px_32px_-16px_rgba(23,29,39,.18)]">
+                <h3 className="font-semibold text-[18px]">{t}</h3><p className="mt-2 text-[14.5px] leading-[1.6] text-[#171D27]/60">{d}</p>
+              </article>))}
+          </div>
+        )}
         {(screen === 'verify' || screen === 'result') && (
           <motion.div {...fade(.2)}><ReceiptCard facts={facts} results={results} detailed={screen === 'result'}/>
             {screen === 'result' && <div className="no-print mt-6 flex flex-wrap gap-3">
