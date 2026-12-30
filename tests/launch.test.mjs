@@ -1,5 +1,5 @@
 import test from 'node:test'; import assert from 'node:assert';
-import { LAUNCH_DEFAULTS, validateLaunchInput, launchClaims, liquiditySplit, encodeWireTransaction, isUsableStandardWallet, wrapStandardWallet, humanLaunchError } from '../src/lib/launch.ts';
+import { LAUNCH_DEFAULTS, validateLaunchInput, launchClaims, liquiditySplit, encodeWireTransaction, isUsableStandardWallet, wrapStandardWallet, humanLaunchError, humanWalletSignError, computeBudgetData, priorityFeeLamports } from '../src/lib/launch.ts';
 const ok = { ...LAUNCH_DEFAULTS, name: 'Example Token', symbol: 'EXT' };
 test('valid preset passes', () => assert.deepEqual(validateLaunchInput(ok), []));
 test('lock below DBC minimum rejected', () => assert.ok(validateLaunchInput({ ...ok, permanentLockPct: 5 }).length));
@@ -57,4 +57,16 @@ test('RPC simulation failure decoded human, no raw -32002', () => {
 });
 test('expired blockhash decoded human', () => {
   assert.match(humanLaunchError(new Error('BlockhashNotFound')), /blockhash expired/);
+});
+
+test('compute budget data encodes limit and price', () => {
+  const [limit, price] = computeBudgetData(300000, 1000);
+  assert.equal(limit[0], 2); assert.equal(new DataView(limit.buffer).getUint32(1, true), 300000);
+  assert.equal(price[0], 3); assert.equal(new DataView(price.buffer).getBigUint64(1, true), 1000n);
+  assert.equal(priorityFeeLamports(300000), 300);
+});
+test('Jupiter analyzer error explained as wallet preview, nothing spent', () => {
+  const msg = humanWalletSignError(new Error('Unexpected error analyzing transaction'), 'Jupiter', 'Seal signing');
+  assert.match(msg, /analyzer/); assert.match(msg, /Nothing was signed, sent, or spent/);
+  assert.match(humanWalletSignError(new Error('User rejected the request'), 'Jupiter'), /declined/);
 });

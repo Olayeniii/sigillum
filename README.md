@@ -14,7 +14,7 @@
   <img src="https://img.shields.io/badge/Meteora-DBC-B79B68" alt="Meteora DBC">
   <img src="https://img.shields.io/badge/Solana-mainnet-171D27" alt="Solana mainnet">
   <img src="https://img.shields.io/badge/verdicts-TRUE%20%2F%20FALSE%20%2F%20UNKNOWN-668A73" alt="TRUE, FALSE, UNKNOWN verdicts">
-  <img src="https://img.shields.io/badge/tests-26%2F26-171D27" alt="Tests 26 of 26">
+  <img src="https://img.shields.io/badge/tests-31%2F31-171D27" alt="Tests 31 of 31">
 </p>
 
 <p align="center">

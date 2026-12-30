@@ -71,6 +71,45 @@ export const toBase64 = (bytes: Uint8Array) => {
   return btoa(bin)
 }
 
+export const COMPUTE_BUDGET_PROGRAM = 'ComputeBudget111111111111111111111111111111'
+/** Micro-lamports per compute unit. Deliberately tiny: the point is a
+ * well-formed, analyzable transaction for wallet previews (Jupiter's
+ * analyzer errors on bare DBC/memo transactions), not priority bidding. */
+export const PRIORITY_MICRO_LAMPORTS = 1000
+
+/** SetComputeUnitLimit (2 + u32 LE) and SetComputeUnitPrice (3 + u64 LE)
+ * instruction data for the ComputeBudget program. */
+export function computeBudgetData(limitUnits: number, microLamports = PRIORITY_MICRO_LAMPORTS): [Uint8Array, Uint8Array] {
+  const limit = new Uint8Array(5); limit[0] = 2
+  new DataView(limit.buffer).setUint32(1, limitUnits, true)
+  const price = new Uint8Array(9); price[0] = 3
+  new DataView(price.buffer).setBigUint64(1, BigInt(microLamports), true)
+  return [limit, price]
+}
+
+export function computeBudgetInstructions(addressFn: (a: string) => any, limitUnits: number) {
+  return computeBudgetData(limitUnits).map(data => ({
+    programAddress: addressFn(COMPUTE_BUDGET_PROGRAM), accounts: [], data,
+  }))
+}
+
+/** Priority fee in lamports for a compute limit at the preset price. */
+export const priorityFeeLamports = (limitUnits: number) =>
+  Math.ceil(limitUnits * PRIORITY_MICRO_LAMPORTS / 1_000_000)
+
+/** A wallet-side signing failure, in plain words. Jupiter's preview
+ * analyzer ("Unexpected error analyzing transaction") chokes on DBC and
+ * memo transactions even when mainnet simulation passes; that error is
+ * the wallet's preview, not the transaction, and nothing was signed. */
+export function humanWalletSignError(e: any, walletName: string, stage = 'Signing'): string {
+  const raw = String(e?.message || e || '')
+  if (/reject|declin|cancel|denied|user.*(refus|abort)/i.test(raw))
+    return `${stage} was declined in ${walletName}. Nothing was signed, sent, or spent.`
+  if (/analy[sz]|unexpected error|simulation/i.test(raw))
+    return `${walletName} could not analyze this transaction in its preview, so it did not sign. That is the wallet's analyzer failing on this transaction type, not the Sigillum simulation, which passed on mainnet. Nothing was signed, sent, or spent. Retry signing, and if ${walletName} still blocks it, open this page in another Solana wallet and sign there.`
+  return `${stage} did not complete in ${walletName}: ${raw.slice(0, 200) || 'the wallet did not answer'}. Nothing was sent or spent. Retry signing.`
+}
+
 /** Any Solana wallet that can connect and sign a v0 transaction: Wallet
  * Standard wallets (Jupiter, Backpack, Phantom, Solflare, Glow, ...) plus
  * legacy injected providers as fallback. */
@@ -311,7 +350,7 @@ async function buildLaunch(walletAddress: string, input: LaunchInput, config: an
     createTransactionMessage({ version: 0 }),
     (m: any) => setTransactionMessageFeePayerSigner(wallet, m),
     (m: any) => setTransactionMessageLifetimeUsingBlockhash(blockhash, m),
-    (m: any) => appendTransactionMessageInstructions(instructions, m),
+    (m: any) => appendTransactionMessageInstructions([...computeBudgetInstructions(address, 300_000), ...instructions], m),
   )
   // Config + mint keypairs sign here; the wallet signature stays empty until
   // the creator signs in their own wallet.
@@ -360,7 +399,9 @@ export async function signAndSendLaunch(wallet: LaunchWallet, prepared: Prepared
     throw new Error('The rebuilt launch does not match the simulated pool. Nothing was sent and no SOL was spent. Simulate again.')
   const kit = await import('@solana/kit')
   const rpc: any = (kit as any).createSolanaRpc(RPC)
-  const signed = await wallet.signTransactionBytes(fresh.wireBytes)
+  let signed: Uint8Array
+  try { signed = await wallet.signTransactionBytes(fresh.wireBytes) }
+  catch (e: any) { throw new Error(humanWalletSignError(e, wallet.name, 'Launch signing')) }
   const raw = await repairSignedLaunch(signed, fresh)
   try {
     const sim = await rpc.simulateTransaction(toBase64(raw), {

@@ -74,7 +74,6 @@ function ReceiptCard({ facts, results, detailed }: { facts: ConfigFacts; results
             {live && facts.tokenSymbol && <span className="text-[#B79B68] font-medium"> ${facts.tokenSymbol}</span>}
           </div>
           {live && <div className="mt-2.5 text-[11px] text-white/45 tracking-[.14em]">DBC POOL<div className="font-semibold f-mono text-[14px] tracking-normal text-white mt-0.5">{short(facts.pool)}</div></div>}
-          <p className="mt-2 text-[10.5px] leading-snug text-white/35">Meteora logo from official brand kit. Not endorsed by Meteora.</p>
         </div>
         {[['Pool', short(facts.pool)], ['Config', short(facts.config)], ['Base mint', short(facts.baseMint)], ['Quote mint', facts.quoteSymbol], ['Graduation', facts.isMigrated == null ? 'Unknown' : facts.isMigrated ? 'Migrated' : 'Not graduated']].map(([k, v]) => (
           <div key={k} className="mt-3"><div className="text-[11px] text-white/40 tracking-[.12em]">{k.toUpperCase()}</div><div className="f-mono text-[14px] mt-0.5 text-white/90">{v}</div></div>
@@ -302,6 +301,7 @@ function SealPanel({ facts, claims, results, initialAnchorTx }: { facts: ConfigF
                   : <button onClick={openWalletPicker} className="rounded-full bg-[#171D27] text-white px-6 h-11 font-semibold flex items-center gap-2"><Wallet size={16}/>Connect payer wallet</button>}
             </div>
             <p className="mt-3 text-[12.5px] text-[#171D27]/45">Jupiter, Phantom, Solflare, Backpack, Glow and other Solana wallets. On phone, open this page inside your wallet app browser. Sigillum never holds your keys.</p>
+            <p className="mt-2 text-[12.5px] text-[#171D27]/45">Jupiter may show “Unexpected error analyzing transaction” on its confirm screen. That is Jupiter's preview analyzer failing on this memo transaction, not the Sigillum simulation above. If Confirm is enabled you can still confirm; nothing is sent until you do.</p>
           </>
         )}
       </section>
@@ -409,6 +409,7 @@ function LaunchScreen({ onLaunched }: { onLaunched: (pool: string, claims: Claim
               <p>Estimated cost: <strong className="text-white">{cost ? `${cost} SOL` : 'rent + fees'}</strong> · wallet balance {(prepared.payerBalanceLamports / 1e9).toFixed(4)} SOL{prepared.unitsConsumed ? ` · ${prepared.unitsConsumed.toLocaleString()} compute units` : ''}</p>
               <p className="f-mono text-[12px] text-white/50">pool {short(prepared.pool)} · config {short(prepared.config)} · mint {short(prepared.baseMint)}</p>
               <p>Receipt will check: {form.permanentLockPct}% locked, creator fee at most {form.creatorFeePct}%, graduates at {form.graduationSol} SOL.</p>
+              <p className="text-white/50">Jupiter may show “Unexpected error analyzing transaction” on its confirm screen. That is Jupiter's preview analyzer failing on the DBC transaction, not this simulation. If Confirm is enabled you can still confirm; nothing is sent until you do.</p>
             </div>)}
           {stage === 'done' && <p className="mt-4 text-[13.5px] text-[#9DBFA8]">Launched. Reading the pool back for its receipt… <span className="f-mono text-[12px]">{short(signature)}</span></p>}
           <div className="mt-5 flex flex-wrap gap-3">

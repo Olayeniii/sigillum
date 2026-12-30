@@ -1,5 +1,5 @@
 import type { ClaimInput, ClaimResult, ConfigFacts, Verdict } from './claims'
-import type { LaunchWallet } from './launch'
+import { computeBudgetInstructions, priorityFeeLamports, humanWalletSignError, humanLaunchError, type LaunchWallet } from './launch.ts'
 
 const effectiveLocked = (f: ConfigFacts) => f.permanentLockedPct + f.vestingLockedPct
 
@@ -10,6 +10,8 @@ const effectiveLocked = (f: ConfigFacts) => f.permanentLockedPct + f.vestingLock
  * creator's own wallet signs and anchors it when they choose. */
 
 export const MEMO_PROGRAM = 'MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr'
+/** Compute cap for the memo attestation; simulation uses well under this. */
+export const SEAL_COMPUTE_LIMIT = 80_000
 
 export function sealPath(pool: string, claims: ClaimInput, anchorTx?: string): string {
   const q = new URLSearchParams({
@@ -167,18 +169,23 @@ export async function prepareSealAttestation(
   const { kit, rpc, rpcUrl, blockhash, balance } = await rpcWithBlockhash(payer)
   const { address, createNoopSigner, pipe, createTransactionMessage,
     setTransactionMessageFeePayerSigner, setTransactionMessageLifetimeUsingBlockhash,
-    appendTransactionMessageInstruction, compileTransaction } = kit
+    appendTransactionMessageInstructions, compileTransaction } = kit
   const signer = createNoopSigner(address(payer))
   const instruction = {
     programAddress: address(MEMO_PROGRAM),
     accounts: [{ address: signer.address, role: 2 }], // readonly signer
     data: new TextEncoder().encode(memo),
   }
+  // Legacy transaction with an explicit compute budget: the most widely
+  // analyzable shape. A bare v0 memo transaction makes Jupiter's preview
+  // analyzer report "Unexpected error analyzing transaction" even though
+  // mainnet simulation passes.
   const message = pipe(
-    createTransactionMessage({ version: 0 }),
+    createTransactionMessage({ version: 'legacy' }),
     (m: any) => setTransactionMessageFeePayerSigner(signer, m),
     (m: any) => setTransactionMessageLifetimeUsingBlockhash(blockhash, m),
-    (m: any) => appendTransactionMessageInstruction(instruction, m),
+    (m: any) => appendTransactionMessageInstructions(
+      [...computeBudgetInstructions(address, SEAL_COMPUTE_LIMIT), instruction], m),
   )
   const compiled = compileTransaction(message)
   const signatures = Object.keys(compiled.signatures)
@@ -186,7 +193,7 @@ export async function prepareSealAttestation(
   wireBytes[0] = signatures.length
   wireBytes.set(compiled.messageBytes, 1 + signatures.length * 64)
   const sim = await rpc.simulateTransaction(toBase64(wireBytes), {
-    encoding: 'base64', sigVerify: false, replaceRecentBlockhash: true,
+    encoding: 'base64', sigVerify: false, replaceRecentBlockhash: false,
   }).send()
   if (sim.value.err) {
     throw new Error(`Attestation simulation failed, nothing was sent: ${JSON.stringify(sim.value.err)}. Check the payer wallet holds enough SOL for the network fee.`)
@@ -194,7 +201,7 @@ export async function prepareSealAttestation(
   return {
     memo, hash, payer, wireBytes, rpcUrl,
     unitsConsumed: sim.value.unitsConsumed != null ? Number(sim.value.unitsConsumed) : null,
-    estimatedFeeLamports: 5000 * signatures.length,
+    estimatedFeeLamports: 5000 * signatures.length + priorityFeeLamports(SEAL_COMPUTE_LIMIT),
     payerBalanceLamports: balance,
   }
 }
@@ -217,7 +224,18 @@ export async function signAndSendSealAttestation(
   const fresh = await prepareSealAttestation(prepared.payer, facts, claims, results)
   if (fresh.memo !== prepared.memo) throw new Error('The receipt changed since simulation. Simulate again before signing; nothing was sent.')
   const kit: any = await import('@solana/kit')
-  const raw = await wallet.signTransactionBytes(fresh.wireBytes)
+  let raw: Uint8Array
+  try { raw = await wallet.signTransactionBytes(fresh.wireBytes) }
+  catch (e: any) { throw new Error(humanWalletSignError(e, wallet.name, 'Seal signing')) }
+  if (!new TextDecoder().decode(raw).includes(fresh.memo))
+    throw new Error('The wallet changed the seal memo. Nothing was sent and no SOL was spent. Simulate again and retry signing.')
+  try {
+    const rpc: any = kit.createSolanaRpc(fresh.rpcUrl)
+    const sim = await rpc.simulateTransaction(toBase64(raw), {
+      encoding: 'base64', sigVerify: true, replaceRecentBlockhash: false,
+    }).send()
+    if (sim.value.err) throw Object.assign(new Error(`simulation failed: ${JSON.stringify(sim.value.err)}`), { context: { logs: sim.value.logs || [] } })
+  } catch (e: any) { throw new Error(humanLaunchError(e, 'Seal anchor')) }
   let signature = ''
   let lastError: any = null
   for (const url of [fresh.rpcUrl, ...RPCS.filter(u => u !== fresh.rpcUrl)]) {

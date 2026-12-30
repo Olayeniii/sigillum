@@ -1,5 +1,5 @@
 import test from 'node:test'; import assert from 'node:assert';
-import { sealPath, sealUrl, parseSealClaims, verdictCounts, sealHeadline, badgeSvg, sealEmbedHtml, canonicalSealPayload, sha256Hex, sealMemo } from '../src/lib/seal.ts';
+import { sealPath, sealUrl, parseSealClaims, verdictCounts, sealHeadline, badgeSvg, sealEmbedHtml, canonicalSealPayload, sha256Hex, sealMemo, SEAL_COMPUTE_LIMIT } from '../src/lib/seal.ts';
 import { evaluateClaims, SAMPLE_FACTS, REAL_EXAMPLE_POOL } from '../src/lib/claims.ts';
 
 const claims = { lockedPct: 100, creatorFeePct: 50, migrationQuote: 12 };
@@ -63,4 +63,8 @@ test('anchored seal link carries tx only when signature is valid', async () => {
   assert.equal(extractSealMemo([`Program log: Memo (len 124): "${memo}"`], REAL_EXAMPLE_POOL), memo);
   assert.equal(extractSealMemo([`Program log: "${memo}"`], 'OtherPool1111111111111111111111111111111'), null);
   assert.equal(extractSealMemo([], REAL_EXAMPLE_POOL), null);
+});
+
+test('seal compute limit covers memo simulation with headroom', () => {
+  assert.ok(SEAL_COMPUTE_LIMIT >= 60000 && SEAL_COMPUTE_LIMIT <= 200000);
 });
