@@ -3,7 +3,7 @@ import { motion } from 'motion/react'
 import { ArrowRight, Check, X, HelpCircle, Link2, ShieldCheck, Copy, Download, Printer, Loader2, AlertTriangle, ExternalLink, Wallet, Rocket, ChevronRight, RefreshCw, Stamp, Code2 } from 'lucide-react'
 import { evaluateClaims, SAMPLE_FACTS, REAL_EXAMPLE_POOL, type ClaimInput, type ClaimResult, type ConfigFacts, type Verdict } from './lib/claims'
 import { readLaunch } from './lib/dbc'
-import { sealUrl, parseSealClaims, badgeSvg, sealEmbedHtml, sealEmbedMarkdown, simulateSealAttestation, type SealSimulation } from './lib/seal'
+import { sealUrl, parseSealClaims, badgeSvg, sealEmbedHtml, sealEmbedMarkdown, prepareSealAttestation, signAndSendSealAttestation, verifySealAnchor, anchorTxUrl, isValidSignature, type PreparedSeal } from './lib/seal'
 import { LAUNCH_DEFAULTS, validateLaunchInput, launchClaims, detectWallets, waitForWallets, prepareLaunch, signAndSendLaunch, type LaunchInput, type LaunchWallet, type PreparedLaunch } from './lib/launch'
 
 type Screen = 'verify' | 'launch' | 'result' | 'receipt' | 'seal' | 'methodology'
@@ -93,30 +93,154 @@ function ReceiptCard({ facts, results, detailed }: { facts: ConfigFacts; results
 }
 
 
-function SealPanel({ facts, claims, results }: { facts: ConfigFacts; claims: ClaimInput; results: ClaimResult[] }) {
+function WalletModal({ open, wallets, checking, error, connectingName, wallet, walletAddr, footer, onClose, onConnect, onCheck }: {
+  open: boolean; wallets: LaunchWallet[]; checking: boolean; error: string; connectingName: string
+  wallet: LaunchWallet | null; walletAddr: string; footer: string
+  onClose: () => void; onConnect: (w: LaunchWallet) => void; onCheck: () => void
+}) {
+  useEffect(() => {
+    if (!open) return
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !connectingName) onClose() }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [open, connectingName, onClose])
+  if (!open) return null
+  return (
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-6" role="dialog" aria-modal="true" aria-label="Connect wallet">
+      <motion.button aria-label="Close wallet picker" initial={{ opacity: 0 }} animate={{ opacity: 1 }} onClick={() => !connectingName && onClose()}
+        className="absolute inset-0 bg-[#0D1119]/72 backdrop-blur-[6px] cursor-default"/>
+      <motion.div initial={{ opacity: 0, y: 28, scale: .985 }} animate={{ opacity: 1, y: 0, scale: 1 }} transition={{ duration: .38, ease: [0.22, 1, 0.36, 1] }}
+        className="relative w-full sm:max-w-[430px] max-h-[88vh] overflow-y-auto rounded-t-[24px] sm:rounded-[24px] bg-[#171D27] border border-[#B79B68]/35 shadow-[0_50px_120px_-30px_rgba(0,0,0,.9)]">
+        <div className="h-[3px] bg-gradient-to-r from-transparent via-[#B79B68] to-transparent"/>
+        <div className="p-6 sm:p-7">
+          <div className="flex items-start justify-between gap-4">
+            <div className="flex items-center gap-3.5">
+              <img src="/logo-mark.png" alt="" className="w-11 h-11 object-contain"/>
+              <div>
+                <h2 className="f-serif text-white text-[26px] leading-none font-medium">Connect wallet</h2>
+                <p className="mt-1.5 text-[11px] tracking-[.14em] text-white/45 whitespace-nowrap">SOLANA MAINNET · KEYS STAY YOURS</p>
+              </div>
+            </div>
+            <button autoFocus onClick={() => !connectingName && onClose()} aria-label="Close"
+              className="shrink-0 w-9 h-9 rounded-full border border-white/15 text-white/65 hover:text-white hover:border-[#B79B68]/70 grid place-items-center">
+              <X size={16}/>
+            </button>
+          </div>
+          {error && <p role="alert" className="mt-5 rounded-xl border border-[#D66A60]/40 bg-[#D66A60]/[.08] px-4 py-3 text-[13.5px] text-[#F0C9C2] flex gap-2"><AlertTriangle size={16} className="shrink-0 mt-0.5"/>{error}</p>}
+          {wallets.length ? (
+            <div className="mt-6 space-y-2.5">
+              {wallets.map(w => {
+                const connecting = connectingName === w.name
+                const current = walletAddr && wallet?.name === w.name
+                return (
+                  <button key={w.name} onClick={() => onConnect(w)} disabled={!!connectingName}
+                    className="group w-full flex items-center gap-4 rounded-[16px] border border-white/10 bg-white/[.045] hover:bg-white/[.08] hover:border-[#B79B68]/65 disabled:opacity-55 px-4 py-3.5 text-left transition-colors">
+                    <span className="w-11 h-11 shrink-0 rounded-[12px] bg-[#10141D] border border-white/10 grid place-items-center overflow-hidden">
+                      {w.icon ? <img src={w.icon} alt="" className="w-8 h-8 object-contain"/> : <Wallet size={19} className="text-[#B79B68]"/>}
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-white font-semibold text-[16px] leading-tight truncate">{w.name}</span>
+                      <span className="mt-1 flex items-center gap-1.5 text-[12px] text-[#9DBFA8]">
+                        <span className="w-1.5 h-1.5 rounded-full bg-[#668A73]"/>{current ? `Connected ${short(walletAddr)}` : 'Detected'}
+                      </span>
+                    </span>
+                    {connecting ? <Loader2 size={18} className="animate-spin text-[#B79B68] shrink-0"/>
+                      : <ChevronRight size={18} className="text-white/35 group-hover:text-[#B79B68] shrink-0"/>}
+                  </button>)
+              })}
+            </div>
+          ) : (
+            <div className="mt-6 rounded-[16px] border border-white/10 bg-white/[.045] px-5 py-6 text-center">
+              <span className="mx-auto w-14 h-14 rounded-full border border-[#B79B68]/45 bg-[#B79B68]/10 grid place-items-center">
+                {checking ? <Loader2 size={22} className="animate-spin text-[#B79B68]"/> : <Wallet size={22} className="text-[#B79B68]"/>}
+              </span>
+              <p className="mt-4 text-white font-semibold text-[16px]">{checking ? 'Looking for wallets…' : 'No Solana wallet detected'}</p>
+              <p className="mt-2 text-[13.5px] leading-[1.6] text-white/55">Open this page inside your wallet app browser, Jupiter, Phantom or Solflare, or install a Solana wallet extension, then check again.</p>
+              <button onClick={onCheck} disabled={checking}
+                className="mt-5 rounded-full border border-[#B79B68]/70 text-[#D8C096] hover:bg-[#B79B68]/10 disabled:opacity-50 px-5 h-11 font-semibold inline-flex items-center gap-2">
+                <RefreshCw size={15} className={checking ? 'animate-spin' : ''}/>Check again
+              </button>
+            </div>
+          )}
+          <p className="mt-6 pt-5 border-t border-white/10 text-[12.5px] leading-[1.6] text-white/45 flex gap-2">
+            <ShieldCheck size={15} className="text-[#B79B68] shrink-0 mt-0.5"/>{footer}
+          </p>
+        </div>
+      </motion.div>
+    </div>
+  )
+}
+
+function SealPanel({ facts, claims, results, initialAnchorTx }: { facts: ConfigFacts; claims: ClaimInput; results: ClaimResult[]; initialAnchorTx?: string }) {
   const live = facts.source === 'live' && !!facts.pool
-  const url = live ? sealUrl(location.origin, facts.pool!, claims) : ''
   const [copied, setCopied] = useState('')
   const [payer, setPayer] = useState(facts.creator || '')
-  const [sim, setSim] = useState<SealSimulation | null>(null)
+  const [sim, setSim] = useState<PreparedSeal | null>(null)
   const [simBusy, setSimBusy] = useState(false)
-  const [simError, setSimError] = useState('')
-  useEffect(() => { setPayer(facts.creator || ''); setSim(null); setSimError('') }, [facts.pool, facts.creator])
+  const [error, setError] = useState('')
+  const [wallet, setWallet] = useState<LaunchWallet | null>(null)
+  const [wallets, setWallets] = useState<LaunchWallet[]>([])
+  const [walletOpen, setWalletOpen] = useState(false)
+  const [connectingName, setConnectingName] = useState('')
+  const [checkingWallets, setCheckingWallets] = useState(false)
+  const [walletAddr, setWalletAddr] = useState('')
+  const [anchoring, setAnchoring] = useState(false)
+  const [anchorTx, setAnchorTx] = useState(initialAnchorTx && isValidSignature(initialAnchorTx) ? initialAnchorTx : '')
+  const [anchorVerified, setAnchorVerified] = useState<boolean | null>(null)
+  const url = live ? sealUrl(location.origin, facts.pool!, claims, anchorTx || undefined) : ''
+  useEffect(() => { setPayer(facts.creator || ''); setSim(null); setError('') }, [facts.pool, facts.creator])
+  useEffect(() => { setSim(null) }, [claims.lockedPct, claims.creatorFeePct, claims.migrationQuote])
+  useEffect(() => {
+    if (!anchorTx || !facts.pool) { setAnchorVerified(null); return }
+    let liveCheck = true
+    verifySealAnchor(anchorTx, facts.pool).then(a => { if (liveCheck) setAnchorVerified(a.anchored) }).catch(() => { if (liveCheck) setAnchorVerified(false) })
+    return () => { liveCheck = false }
+  }, [anchorTx, facts.pool])
+  useEffect(() => {
+    if (!walletOpen) return
+    setWallets(detectWallets())
+    const t = setInterval(() => setWallets(detectWallets()), 1000)
+    const stop = setTimeout(() => clearInterval(t), 10000)
+    return () => { clearInterval(t); clearTimeout(stop) }
+  }, [walletOpen])
   const copy = async (label: string, text: string) => { await navigator.clipboard?.writeText(text); setCopied(label) }
+  async function openWalletPicker() {
+    setError(''); setWalletOpen(true); setCheckingWallets(true)
+    try { setWallets(await waitForWallets()) } finally { setCheckingWallets(false) }
+  }
+  async function connect(w: LaunchWallet) {
+    setError(''); setConnectingName(w.name)
+    try {
+      const addr = await w.connect()
+      setWallet(w); setWalletAddr(addr); setWalletOpen(false)
+      if (addr !== payer.trim()) { setPayer(addr); setSim(null) }
+    } catch (e: any) { setError(e?.message || 'Wallet connection was declined.') }
+    finally { setConnectingName('') }
+  }
   async function simulate() {
-    setSimBusy(true); setSimError(''); setSim(null)
-    try { setSim(await simulateSealAttestation(payer, facts, claims, results)) }
-    catch (e: any) { setSimError(e?.message || 'Simulation failed. Nothing was sent.') }
+    setSimBusy(true); setError(''); setSim(null)
+    try { setSim(await prepareSealAttestation(payer, facts, claims, results)) }
+    catch (e: any) { setError(e?.message || 'Simulation failed. Nothing was sent.') }
     finally { setSimBusy(false) }
+  }
+  async function anchor() {
+    if (!wallet || !sim || walletAddr !== sim.payer) return
+    setAnchoring(true); setError('')
+    try {
+      const sig = await signAndSendSealAttestation(wallet, sim, facts, claims, results)
+      setAnchorTx(sig); setAnchorVerified(true)
+    } catch (e: any) { setError(e?.message || 'Anchoring did not complete.') }
+    finally { setAnchoring(false) }
   }
   if (!live) return (
     <div className="rounded-[18px] border border-[#B79B68]/50 bg-[#FBF8F1] p-6 text-[14.5px] text-[#171D27]/65">
       The Seal needs a live pool read. Verify a real Meteora DBC launch first; a sample never gets sealed.
     </div>)
+  const canAnchor = !!sim && !!wallet && walletAddr === sim.payer && !anchorTx
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
       <section className="rounded-[18px] bg-[#171D27] text-white p-6 shadow-[0_30px_70px_-30px_rgba(23,29,39,.7)]">
-        <p className="text-[11px] tracking-[.18em] text-[#B79B68] flex items-center gap-2"><Stamp size={14}/>SIGILLUM SEAL</p>
+        <p className="text-[11px] tracking-[.18em] text-[#B79B68] flex items-center gap-2"><Stamp size={14}/>SIGILLUM SEAL{anchorTx ? ' · ANCHORED ON-CHAIN' : ''}</p>
         <h2 className="f-serif text-[30px] mt-3">Put the receipt beside the launch.</h2>
         <p className="mt-2 text-[14.5px] leading-[1.6] text-white/60">The seal link re-reads this pool live and re-issues every verdict, so anyone can re-verify instead of trusting a screenshot. The badge carries the result anywhere in the Meteora ecosystem.</p>
         <div className="mt-5 [&>svg]:max-w-full [&>svg]:h-auto" dangerouslySetInnerHTML={{ __html: badgeSvg(facts, results) }}/>
@@ -134,23 +258,57 @@ function SealPanel({ facts, claims, results }: { facts: ConfigFacts; claims: Cla
       <section className="rounded-[18px] bg-white border border-[#171D27]/[.07] p-6 shadow-[0_12px_32px_-16px_rgba(23,29,39,.18)]">
         <p className="text-[11px] tracking-[.18em] text-[#8a744a]">ON-CHAIN ATTESTATION</p>
         <h2 className="f-serif text-[30px] mt-3">Anchor the receipt hash.</h2>
-        <p className="mt-2 text-[14.5px] leading-[1.6] text-[#171D27]/60">A memo transaction can anchor this receipt's SHA-256 hash on Solana, paid by the creator. Simulate it first: simulation sends nothing, signs nothing, and spends nothing.</p>
-        <label className="block mt-5 text-[11px] tracking-[.14em] text-[#171D27]/45">PAYER WALLET (PUBLIC ADDRESS)
-          <input value={payer} onChange={e => { setPayer(e.target.value); setSim(null) }} placeholder="Creator wallet address"
-            className="mt-1.5 w-full rounded-xl bg-[#F3F0E8] border border-[#171D27]/15 px-3 h-11 text-[13px] f-mono outline-none focus:border-[#B79B68]"/>
-        </label>
-        {simError && <p role="alert" className="mt-3 text-[13.5px] text-[#C2543F] flex gap-2"><AlertTriangle size={16} className="shrink-0"/>{simError}</p>}
-        {sim && (
-          <div className="mt-4 rounded-xl bg-[#F3F0E8] border border-[#668A73]/40 p-4 text-[13.5px] space-y-1.5">
-            <p className="text-[#4c6b57] font-semibold flex items-center gap-2"><Check size={15}/>Simulation passed on mainnet</p>
-            <p>Estimated fee: <strong>{(sim.estimatedFeeLamports / 1e9).toFixed(6)} SOL</strong> · payer balance {(sim.payerBalanceLamports / 1e9).toFixed(4)} SOL{sim.unitsConsumed ? ` · ${sim.unitsConsumed.toLocaleString()} compute units` : ''}</p>
-            <p className="f-mono text-[11.5px] break-all text-[#171D27]/55">memo {sim.memo}</p>
-            <p className="text-[#171D27]/55">Nothing was signed or sent. The creator signs the attestation in their own wallet when they choose to anchor it.</p>
-          </div>)}
-        <button onClick={simulate} disabled={simBusy || !payer.trim()} className="mt-5 rounded-full bg-[#171D27] disabled:opacity-50 text-white px-6 h-11 font-semibold flex items-center gap-2">
-          {simBusy ? <Loader2 size={16} className="animate-spin"/> : <ShieldCheck size={16}/>}Simulate on-chain seal
-        </button>
+        <p className="mt-2 text-[14.5px] leading-[1.6] text-[#171D27]/60">A memo transaction anchors this receipt's SHA-256 hash on Solana mainnet, paid by the creator. Connect the payer wallet, simulate first, then sign and anchor. Simulation sends nothing and spends nothing; signing spends the network fee.</p>
+        {anchorTx ? (
+          <div className="mt-5 rounded-xl bg-[#F3F0E8] border border-[#668A73]/50 p-4 text-[13.5px] space-y-2">
+            <p className="text-[#4c6b57] font-semibold flex items-center gap-2"><Stamp size={16}/>Anchored on-chain{anchorVerified === true ? ' · memo verified' : anchorVerified === null ? ' · verifying memo…' : ' · memo not verified yet'}</p>
+            <p className="f-mono text-[11.5px] break-all text-[#171D27]/60">{anchorTx}</p>
+            <div className="flex flex-wrap gap-2.5 pt-1">
+              <a href={anchorTxUrl(anchorTx)} target="_blank" rel="noreferrer" className="rounded-full bg-[#171D27] text-white px-5 h-10 font-semibold inline-flex items-center gap-2 text-[14px]">View transaction <ExternalLink size={14}/></a>
+              <button onClick={() => copy('anchored-link', url)} className="rounded-full border border-[#171D27]/20 px-5 h-10 inline-flex items-center gap-2 text-[14px]"><Copy size={15}/>{copied === 'anchored-link' ? 'Copied' : 'Copy anchored seal link'}</button>
+            </div>
+          </div>
+        ) : (
+          <>
+            <label className="block mt-5 text-[11px] tracking-[.14em] text-[#171D27]/45">PAYER WALLET (PUBLIC ADDRESS)
+              <input value={payer} onChange={e => { setPayer(e.target.value); setSim(null) }} placeholder="Creator wallet address"
+                className="mt-1.5 w-full rounded-xl bg-[#F3F0E8] border border-[#171D27]/15 px-3 h-11 text-[13px] f-mono outline-none focus:border-[#B79B68]"/>
+            </label>
+            {error && <p role="alert" className="mt-3 text-[13.5px] text-[#C2543F] flex gap-2"><AlertTriangle size={16} className="shrink-0"/>{error}</p>}
+            {sim && (
+              <div className="mt-4 rounded-xl bg-[#F3F0E8] border border-[#668A73]/40 p-4 text-[13.5px] space-y-1.5">
+                <p className="text-[#4c6b57] font-semibold flex items-center gap-2"><Check size={15}/>Simulation passed on mainnet</p>
+                <p>Estimated fee: <strong>{(sim.estimatedFeeLamports / 1e9).toFixed(6)} SOL</strong> · payer balance {(sim.payerBalanceLamports / 1e9).toFixed(4)} SOL{sim.unitsConsumed ? ` · ${sim.unitsConsumed.toLocaleString()} compute units` : ''}</p>
+                <p className="f-mono text-[11.5px] break-all text-[#171D27]/55">memo {sim.memo}</p>
+                <p className="text-[#171D27]/55">{canAnchor
+                  ? 'Nothing signed or sent yet. Signing anchors exactly this memo and spends the fee above.'
+                  : 'Nothing signed or sent. Connect the payer wallet above to sign and anchor this memo.'}</p>
+              </div>)}
+            <div className="mt-5 flex flex-wrap gap-3">
+              {!walletAddr
+                ? <button onClick={openWalletPicker} className="rounded-full bg-[#B79B68] hover:bg-[#c8ab7a] text-[#171D27] px-6 h-11 font-semibold flex items-center gap-2"><Wallet size={16}/>Connect Wallet</button>
+                : <button onClick={openWalletPicker} title="Change wallet" className="rounded-full border border-[#171D27]/20 hover:border-[#B79B68] px-4 h-11 flex items-center gap-2 text-[13.5px]">
+                    {wallet?.icon ? <img src={wallet.icon} alt="" className="w-5 h-5 rounded-md object-contain"/> : <Wallet size={15}/>}
+                    {wallet?.name} {short(walletAddr)}<span className="text-[#8a744a] font-medium">Change</span>
+                  </button>}
+              {!sim
+                ? <button onClick={simulate} disabled={simBusy || anchoring || !payer.trim()} className="rounded-full bg-[#171D27] disabled:opacity-50 text-white px-6 h-11 font-semibold flex items-center gap-2">
+                    {simBusy ? <Loader2 size={16} className="animate-spin"/> : <ShieldCheck size={16}/>}Simulate on-chain seal
+                  </button>
+                : canAnchor
+                  ? <button onClick={anchor} disabled={anchoring} className="rounded-full bg-[#D66A60] disabled:opacity-50 text-white px-6 h-11 font-semibold flex items-center gap-2">
+                      {anchoring ? <Loader2 size={16} className="animate-spin"/> : <Stamp size={16}/>}Sign &amp; anchor seal
+                    </button>
+                  : <button onClick={openWalletPicker} className="rounded-full bg-[#171D27] text-white px-6 h-11 font-semibold flex items-center gap-2"><Wallet size={16}/>Connect payer wallet</button>}
+            </div>
+            <p className="mt-3 text-[12.5px] text-[#171D27]/45">Jupiter, Phantom, Solflare, Backpack, Glow and other Solana wallets. On phone, open this page inside your wallet app browser. Sigillum never holds your keys.</p>
+          </>
+        )}
       </section>
+      <WalletModal open={walletOpen} wallets={wallets} checking={checkingWallets} error={error} connectingName={connectingName}
+        wallet={wallet} walletAddr={walletAddr}
+        footer="Sigillum builds and simulates the seal attestation. Your wallet signs it. Connecting shares only your public address."
+        onClose={() => setWalletOpen(false)} onConnect={connect} onCheck={openWalletPicker}/>
     </div>
   )
 }
@@ -178,12 +336,6 @@ function LaunchScreen({ onLaunched }: { onLaunched: (pool: string, claims: Claim
     const stop = setTimeout(() => clearInterval(t), 10000)
     return () => { clearInterval(t); clearTimeout(stop) }
   }, [walletOpen])
-  useEffect(() => {
-    if (!walletOpen) return
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && stage !== 'connecting') setWalletOpen(false) }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [walletOpen, stage])
   async function openWalletPicker() {
     setError(''); setWalletOpen(true); setCheckingWallets(true)
     try { setWallets(await waitForWallets()) } finally { setCheckingWallets(false) }
@@ -283,71 +435,10 @@ function LaunchScreen({ onLaunched }: { onLaunched: (pool: string, claims: Claim
           <p className="mt-4 text-[12.5px] text-white/40">No wallet connected, nothing can be signed. Simulation sends nothing and spends nothing.</p>
         </div>
       </motion.div>
-      {walletOpen && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-6" role="dialog" aria-modal="true" aria-label="Connect wallet">
-          <motion.button aria-label="Close wallet picker" initial={{ opacity: 0 }} animate={{ opacity: 1 }} onClick={() => stage !== 'connecting' && setWalletOpen(false)}
-            className="absolute inset-0 bg-[#0D1119]/72 backdrop-blur-[6px] cursor-default"/>
-          <motion.div initial={{ opacity: 0, y: 28, scale: .985 }} animate={{ opacity: 1, y: 0, scale: 1 }} transition={{ duration: .38, ease: [0.22, 1, 0.36, 1] }}
-            className="relative w-full sm:max-w-[430px] max-h-[88vh] overflow-y-auto rounded-t-[24px] sm:rounded-[24px] bg-[#171D27] border border-[#B79B68]/35 shadow-[0_50px_120px_-30px_rgba(0,0,0,.9)]">
-            <div className="h-[3px] bg-gradient-to-r from-transparent via-[#B79B68] to-transparent"/>
-            <div className="p-6 sm:p-7">
-              <div className="flex items-start justify-between gap-4">
-                <div className="flex items-center gap-3.5">
-                  <img src="/logo-mark.png" alt="" className="w-11 h-11 object-contain"/>
-                  <div>
-                    <h2 className="f-serif text-white text-[26px] leading-none font-medium">Connect wallet</h2>
-                    <p className="mt-1.5 text-[11px] tracking-[.14em] text-white/45 whitespace-nowrap">SOLANA MAINNET · KEYS STAY YOURS</p>
-                  </div>
-                </div>
-                <button autoFocus onClick={() => stage !== 'connecting' && setWalletOpen(false)} aria-label="Close"
-                  className="shrink-0 w-9 h-9 rounded-full border border-white/15 text-white/65 hover:text-white hover:border-[#B79B68]/70 grid place-items-center">
-                  <X size={16}/>
-                </button>
-              </div>
-              {error && <p role="alert" className="mt-5 rounded-xl border border-[#D66A60]/40 bg-[#D66A60]/[.08] px-4 py-3 text-[13.5px] text-[#F0C9C2] flex gap-2"><AlertTriangle size={16} className="shrink-0 mt-0.5"/>{error}</p>}
-              {wallets.length ? (
-                <div className="mt-6 space-y-2.5">
-                  {wallets.map(w => {
-                    const connecting = connectingName === w.name
-                    const current = walletAddr && wallet?.name === w.name
-                    return (
-                      <button key={w.name} onClick={() => connect(w)} disabled={stage === 'connecting'}
-                        className="group w-full flex items-center gap-4 rounded-[16px] border border-white/10 bg-white/[.045] hover:bg-white/[.08] hover:border-[#B79B68]/65 disabled:opacity-55 px-4 py-3.5 text-left transition-colors">
-                        <span className="w-11 h-11 shrink-0 rounded-[12px] bg-[#10141D] border border-white/10 grid place-items-center overflow-hidden">
-                          {w.icon ? <img src={w.icon} alt="" className="w-8 h-8 object-contain"/> : <Wallet size={19} className="text-[#B79B68]"/>}
-                        </span>
-                        <span className="min-w-0 flex-1">
-                          <span className="block text-white font-semibold text-[16px] leading-tight truncate">{w.name}</span>
-                          <span className="mt-1 flex items-center gap-1.5 text-[12px] text-[#9DBFA8]">
-                            <span className="w-1.5 h-1.5 rounded-full bg-[#668A73]"/>{current ? `Connected ${short(walletAddr)}` : 'Detected'}
-                          </span>
-                        </span>
-                        {connecting ? <Loader2 size={18} className="animate-spin text-[#B79B68] shrink-0"/>
-                          : <ChevronRight size={18} className="text-white/35 group-hover:text-[#B79B68] shrink-0"/>}
-                      </button>)
-                  })}
-                </div>
-              ) : (
-                <div className="mt-6 rounded-[16px] border border-white/10 bg-white/[.045] px-5 py-6 text-center">
-                  <span className="mx-auto w-14 h-14 rounded-full border border-[#B79B68]/45 bg-[#B79B68]/10 grid place-items-center">
-                    {checkingWallets ? <Loader2 size={22} className="animate-spin text-[#B79B68]"/> : <Wallet size={22} className="text-[#B79B68]"/>}
-                  </span>
-                  <p className="mt-4 text-white font-semibold text-[16px]">{checkingWallets ? 'Looking for wallets…' : 'No Solana wallet detected'}</p>
-                  <p className="mt-2 text-[13.5px] leading-[1.6] text-white/55">Open this page inside your wallet app browser, Jupiter, Phantom or Solflare, or install a Solana wallet extension, then check again.</p>
-                  <button onClick={openWalletPicker} disabled={checkingWallets}
-                    className="mt-5 rounded-full border border-[#B79B68]/70 text-[#D8C096] hover:bg-[#B79B68]/10 disabled:opacity-50 px-5 h-11 font-semibold inline-flex items-center gap-2">
-                    <RefreshCw size={15} className={checkingWallets ? 'animate-spin' : ''}/>Check again
-                  </button>
-                </div>
-              )}
-              <p className="mt-6 pt-5 border-t border-white/10 text-[12.5px] leading-[1.6] text-white/45 flex gap-2">
-                <ShieldCheck size={15} className="text-[#B79B68] shrink-0 mt-0.5"/>
-                Sigillum builds and simulates the launch. Your wallet signs it. Connecting shares only your public address.
-              </p>
-            </div>
-          </motion.div>
-        </div>
-      )}
+      <WalletModal open={walletOpen} wallets={wallets} checking={checkingWallets} error={error} connectingName={connectingName}
+        wallet={wallet} walletAddr={walletAddr}
+        footer="Sigillum builds and simulates the launch. Your wallet signs it. Connecting shares only your public address."
+        onClose={() => setWalletOpen(false)} onConnect={connect} onCheck={openWalletPicker}/>
     </div>
   )
 }
@@ -451,7 +542,7 @@ export default function App() {
             </h1>
             <p className="mt-3 text-[#C9CBD2] text-[16px] max-w-[640px]">{screen === 'methodology'
               ? 'Fixed claims only. Every verdict names the config field behind it. Anything not in config is unknown.'
-              : screen === 'seal' ? 'A receipt that travels: seal link, badge, and an on-chain attestation you can simulate before anyone signs.'
+              : screen === 'seal' ? 'A receipt that travels: seal link, badge, and an on-chain attestation the creator can simulate, sign, and anchor.'
               : facts.source === 'live' ? 'Live mainnet read. A verified claim is not a safe token.' : 'Sample receipt below. Paste a real launch to replace it with a live read.'}</p>
           </div>
         )}
@@ -516,7 +607,7 @@ export default function App() {
           <motion.div {...fade()}>
             {busy && <p className="mb-6 text-[14.5px] text-[#171D27]/60 flex items-center gap-2"><Loader2 size={16} className="animate-spin"/>Reading the pool live for its seal…</p>}
             {error && <p role="alert" className="mb-6 text-[14.5px] text-[#C2543F] flex gap-2"><AlertTriangle size={16}/>{error} No seal was issued.</p>}
-            <SealPanel facts={facts} claims={input} results={results}/>
+            <SealPanel facts={facts} claims={input} results={results} initialAnchorTx={params.get('tx') || undefined}/>
             <div className="mt-6"><ReceiptCard facts={facts} results={results} detailed/></div>
           </motion.div>
         )}

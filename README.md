@@ -14,7 +14,7 @@
   <img src="https://img.shields.io/badge/Meteora-DBC-B79B68" alt="Meteora DBC">
   <img src="https://img.shields.io/badge/Solana-mainnet-171D27" alt="Solana mainnet">
   <img src="https://img.shields.io/badge/verdicts-TRUE%20%2F%20FALSE%20%2F%20UNKNOWN-668A73" alt="TRUE, FALSE, UNKNOWN verdicts">
-  <img src="https://img.shields.io/badge/tests-25%2F25-171D27" alt="Tests 25 of 25">
+  <img src="https://img.shields.io/badge/tests-26%2F26-171D27" alt="Tests 26 of 26">
 </p>
 
 <p align="center">
@@ -90,12 +90,16 @@ screenshot. The badge states the token, the locked share, and the verdict
 counts at the slot it was read, and downloads as an SVG. Copy-ready embed
 and markdown snippets link straight back to the live seal.
 
-The Seal screen also builds the optional on-chain attestation: a memo
-transaction anchoring the receipt's SHA-256 hash (`sigillum:v1:<pool>:<hash>`)
-on Solana, paid by the creator. It simulates first, with the fee on
-screen; simulation sends nothing, signs nothing, and spends nothing. The
-creator signs the attestation in their own wallet when they choose to
-anchor it.
+The Seal screen also anchors the optional on-chain attestation: a memo
+transaction carrying the receipt's SHA-256 hash (`sigillum:v1:<pool>:<hash>`)
+on Solana mainnet, paid by the creator. Connect the payer wallet (Jupiter,
+Phantom, Solflare, Backpack, Glow, or any Wallet Standard wallet), simulate
+first with the fee on screen, then **Sign & anchor seal**: the wallet signs,
+Sigillum broadcasts and confirms, and the seal page shows the anchored state
+with the transaction link. Simulation sends nothing, signs nothing, and
+spends nothing; signing spends the network fee (about 0.000005 SOL). The
+anchored seal link carries the transaction, and opening it verifies the memo
+against the pool before calling it anchored.
 
 Try the seal on the real pool from [Proof](#proof-a-real-pool-read-live):
 [Sigillum Seal for AGENT8](https://sigillum.iyforge.xyz/?s=seal&a=A95th9YTiZrGYRsZ4eBXLvMLpr7pfqPVWwY1LFQ8f27U&locked=100&fee=50&grad=12).
@@ -172,7 +176,7 @@ flowchart LR
     Chain -->|"read back after launch"| Verify
     Receipt --> Seal
     Seal -->|"re-read live"| Verify
-    Seal -->|"simulate memo attestation"| Chain
+    Seal -->|"simulate, sign, anchor memo"| Wallet
 ```
 
 - **Static frontend, no backend.** React, TypeScript, Vite, Tailwind CSS,
@@ -186,9 +190,11 @@ flowchart LR
   never presented as a live read.
 - **Seal** encodes the pool and claims in a shareable link that re-reads
   live on open, renders a downloadable SVG badge and embed snippets, and
-  builds the memo attestation transaction for simulation. The receipt hash
-  is SHA-256 over a deterministic payload, so the same read always anchors
-  the same hash.
+  builds, simulates, and anchors the memo attestation: the creator's wallet
+  signs via the same Wallet Standard modal as Launch, signed bytes are
+  broadcast, confirmation is polled, and the anchored seal link carries the
+  transaction for memo verification. The receipt hash is SHA-256 over a
+  deterministic payload, so the same read always anchors the same hash.
 - **Launch** builds the DBC config and pool creation transaction in the
   browser, simulates it against mainnet to price it, and hands it to the
   creator's wallet to sign via Wallet Standard discovery, with
@@ -234,8 +240,10 @@ attestation simulation for that pool.
 - The seal link re-reads the pool when opened, so its verdicts are as of
   that read, not frozen at the slot on the badge. The badge is a snapshot;
   the link behind it is the proof.
-- On-chain attestation is simulated in the app, not signed there. Anchoring
-  happens only when the creator signs the memo transaction in their wallet.
+- On-chain attestation anchors only when the creator signs the memo
+  transaction in their own wallet; Sigillum never signs or spends for them.
+  An anchored seal proves that receipt hash was anchored at that slot; the
+  seal link still re-reads the pool live, so later verdicts can differ.
 
 ## Builder
 

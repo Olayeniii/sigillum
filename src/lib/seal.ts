@@ -1,24 +1,43 @@
 import type { ClaimInput, ClaimResult, ConfigFacts, Verdict } from './claims'
+import type { LaunchWallet } from './launch'
 
 const effectiveLocked = (f: ConfigFacts) => f.permanentLockedPct + f.vestingLockedPct
 
 /** The Sigillum Seal: a receipt that travels. A public seal link re-reads
  * the pool live and re-issues the verdicts, a badge carries the result
  * beside a launch anywhere, and an optional on-chain attestation anchors
- * the receipt hash in a memo transaction. Simulation here sends nothing. */
+ * the receipt hash in a memo transaction. Simulation sends nothing; the
+ * creator's own wallet signs and anchors it when they choose. */
 
 export const MEMO_PROGRAM = 'MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr'
 
-export function sealPath(pool: string, claims: ClaimInput): string {
+export function sealPath(pool: string, claims: ClaimInput, anchorTx?: string): string {
   const q = new URLSearchParams({
     s: 'seal', a: pool,
     locked: String(claims.lockedPct), fee: String(claims.creatorFeePct), grad: String(claims.migrationQuote),
   })
+  if (anchorTx && isValidSignature(anchorTx)) q.set('tx', anchorTx)
   return `/?${q.toString()}`
 }
 
-export function sealUrl(origin: string, pool: string, claims: ClaimInput): string {
-  return `${origin.replace(/\/$/, '')}${sealPath(pool, claims)}`
+export function sealUrl(origin: string, pool: string, claims: ClaimInput, anchorTx?: string): string {
+  return `${origin.replace(/\/$/, '')}${sealPath(pool, claims, anchorTx)}`
+}
+
+export const isValidSignature = (sig: string) => /^[1-9A-HJ-NP-Za-km-z]{64,88}$/.test(sig.trim())
+export const anchorTxUrl = (sig: string) => `https://solscan.io/tx/${sig}`
+
+/** Pull this pool's Sigillum memo out of transaction log messages. */
+export function extractSealMemo(logs: string[] | null | undefined, pool: string): string | null {
+  const prefix = `sigillum:v1:${pool}:`
+  for (const log of logs || []) {
+    const at = log.indexOf(prefix)
+    if (at >= 0) {
+      const memo = log.slice(at).match(/^sigillum:v1:[1-9A-HJ-NP-Za-km-z]{32,44}:[0-9a-f]{64}/)?.[0]
+      if (memo) return memo
+    }
+  }
+  return null
 }
 
 /** Claims carried by a seal link; anything missing or malformed falls back
@@ -113,19 +132,40 @@ export interface SealSimulation {
   payerBalanceLamports: number
 }
 
-/** Simulate the memo attestation transaction for a payer. Nothing is
- * signed and nothing is sent; this only proves the transaction lands and
- * prices it, so the creator can decide with the cost on screen. */
-export async function simulateSealAttestation(
+export interface PreparedSeal extends SealSimulation {
+  payer: string
+  wireBytes: Uint8Array
+  rpcUrl: string
+}
+
+async function rpcWithBlockhash(payer: string) {
+  const kit: any = await import('@solana/kit')
+  let lastError: any = null
+  for (const url of RPCS) {
+    try {
+      const rpc: any = kit.createSolanaRpc(url)
+      const [bh, balance] = await Promise.all([
+        rpc.getLatestBlockhash().send(),
+        rpc.getBalance(kit.address(payer)).send().then((b: any) => Number(b.value)).catch(() => 0),
+      ])
+      return { kit, rpc, rpcUrl: url, blockhash: bh.value, balance }
+    } catch (e) { lastError = e }
+  }
+  throw new Error(`Solana RPC did not answer, so nothing was simulated or sent. ${lastError?.message || ''}`.trim())
+}
+
+/** Build + simulate the memo attestation. Nothing is signed and nothing is
+ * sent; this proves the transaction lands and prices it before signing. */
+export async function prepareSealAttestation(
   payerAddress: string, facts: ConfigFacts, claims: ClaimInput, results: ClaimResult[],
-): Promise<SealSimulation> {
+): Promise<PreparedSeal> {
   const payer = payerAddress.trim()
   if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(payer)) throw new Error('That does not look like a Solana wallet address.')
   if (!facts.pool) throw new Error('Seal needs a live pool read first.')
   const hash = await sha256Hex(canonicalSealPayload(facts, claims, results))
   const memo = sealMemo(facts.pool, hash)
-  const kit: any = await import('@solana/kit')
-  const { createSolanaRpc, address, createNoopSigner, pipe, createTransactionMessage,
+  const { kit, rpc, rpcUrl, blockhash, balance } = await rpcWithBlockhash(payer)
+  const { address, createNoopSigner, pipe, createTransactionMessage,
     setTransactionMessageFeePayerSigner, setTransactionMessageLifetimeUsingBlockhash,
     appendTransactionMessageInstruction, compileTransaction } = kit
   const signer = createNoopSigner(address(payer))
@@ -134,18 +174,6 @@ export async function simulateSealAttestation(
     accounts: [{ address: signer.address, role: 2 }], // readonly signer
     data: new TextEncoder().encode(memo),
   }
-  let rpc: any = null, blockhash: any = null, balance = 0, lastError: any = null
-  for (const url of RPCS) {
-    try {
-      const candidate: any = createSolanaRpc(url)
-      const [bh, bal] = await Promise.all([
-        candidate.getLatestBlockhash().send(),
-        candidate.getBalance(address(payer)).send().then((b: any) => Number(b.value)).catch(() => 0),
-      ])
-      rpc = candidate; blockhash = bh.value; balance = bal; break
-    } catch (e) { lastError = e }
-  }
-  if (!rpc) throw new Error(`Solana RPC did not answer, so nothing was simulated. ${lastError?.message || ''}`.trim())
   const message = pipe(
     createTransactionMessage({ version: 0 }),
     (m: any) => setTransactionMessageFeePayerSigner(signer, m),
@@ -154,19 +182,85 @@ export async function simulateSealAttestation(
   )
   const compiled = compileTransaction(message)
   const signatures = Object.keys(compiled.signatures)
-  const wire = new Uint8Array(1 + signatures.length * 64 + compiled.messageBytes.length)
-  wire[0] = signatures.length
-  wire.set(compiled.messageBytes, 1 + signatures.length * 64)
-  const sim = await rpc.simulateTransaction(toBase64(wire), {
+  const wireBytes = new Uint8Array(1 + signatures.length * 64 + compiled.messageBytes.length)
+  wireBytes[0] = signatures.length
+  wireBytes.set(compiled.messageBytes, 1 + signatures.length * 64)
+  const sim = await rpc.simulateTransaction(toBase64(wireBytes), {
     encoding: 'base64', sigVerify: false, replaceRecentBlockhash: true,
   }).send()
   if (sim.value.err) {
     throw new Error(`Attestation simulation failed, nothing was sent: ${JSON.stringify(sim.value.err)}. Check the payer wallet holds enough SOL for the network fee.`)
   }
   return {
-    memo, hash,
+    memo, hash, payer, wireBytes, rpcUrl,
     unitsConsumed: sim.value.unitsConsumed != null ? Number(sim.value.unitsConsumed) : null,
     estimatedFeeLamports: 5000 * signatures.length,
     payerBalanceLamports: balance,
   }
+}
+
+export async function simulateSealAttestation(
+  payerAddress: string, facts: ConfigFacts, claims: ClaimInput, results: ClaimResult[],
+): Promise<SealSimulation> {
+  const { memo, hash, unitsConsumed, estimatedFeeLamports, payerBalanceLamports } =
+    await prepareSealAttestation(payerAddress, facts, claims, results)
+  return { memo, hash, unitsConsumed, estimatedFeeLamports, payerBalanceLamports }
+}
+
+/** Creator signs in their own wallet; Sigillum broadcasts and confirms.
+ * The transaction is rebuilt with a fresh blockhash and re-simulated first,
+ * and must carry the exact memo that was simulated on screen. */
+export async function signAndSendSealAttestation(
+  wallet: LaunchWallet, prepared: PreparedSeal,
+  facts: ConfigFacts, claims: ClaimInput, results: ClaimResult[],
+): Promise<string> {
+  const fresh = await prepareSealAttestation(prepared.payer, facts, claims, results)
+  if (fresh.memo !== prepared.memo) throw new Error('The receipt changed since simulation. Simulate again before signing; nothing was sent.')
+  const kit: any = await import('@solana/kit')
+  const raw = await wallet.signTransactionBytes(fresh.wireBytes)
+  let signature = ''
+  let lastError: any = null
+  for (const url of [fresh.rpcUrl, ...RPCS.filter(u => u !== fresh.rpcUrl)]) {
+    try {
+      const rpc: any = kit.createSolanaRpc(url)
+      signature = String(await rpc.sendTransaction(toBase64(raw), { encoding: 'base64', preflightCommitment: 'confirmed' }).send())
+      break
+    } catch (e) { lastError = e }
+  }
+  if (!signature) throw new Error(`Signed, but broadcast failed: ${lastError?.message || 'RPC did not answer'}. Check the wallet before retrying.`)
+  for (let attempt = 0; attempt < 40; attempt++) {
+    for (const url of RPCS) {
+      try {
+        const rpc: any = kit.createSolanaRpc(url)
+        const status = await rpc.getSignatureStatuses([signature]).send()
+        const s = status.value?.[0]
+        if (s?.err) throw new Error(`Seal transaction failed on-chain: ${JSON.stringify(s.err)}`)
+        if (s?.confirmationStatus === 'confirmed' || s?.confirmationStatus === 'finalized') return signature
+        break
+      } catch (e: any) {
+        if (/failed on-chain/.test(e?.message || '')) throw e
+      }
+    }
+    await new Promise(r => setTimeout(r, 1500))
+  }
+  throw new Error(`Transaction sent (${signature}) but confirmation timed out. Check it on Solscan before anchoring again; do not anchor twice.`)
+}
+
+export interface SealAnchor { tx: string; anchored: boolean; slot: number | null; memo: string | null }
+
+/** Verify an anchor transaction really carries this pool's Sigillum memo. */
+export async function verifySealAnchor(tx: string, pool: string): Promise<SealAnchor> {
+  const sig = tx.trim()
+  if (!isValidSignature(sig)) return { tx: sig, anchored: false, slot: null, memo: null }
+  const kit: any = await import('@solana/kit')
+  for (const url of RPCS) {
+    try {
+      const rpc: any = kit.createSolanaRpc(url)
+      const found = await rpc.getTransaction(sig, { encoding: 'json', maxSupportedTransactionVersion: 0, commitment: 'confirmed' }).send()
+      if (!found) continue
+      const memo = extractSealMemo(found.meta?.logMessages, pool)
+      return { tx: sig, anchored: !!memo && !found.meta?.err, slot: found.slot != null ? Number(found.slot) : null, memo }
+    } catch { /* try next RPC */ }
+  }
+  return { tx: sig, anchored: false, slot: null, memo: null }
 }

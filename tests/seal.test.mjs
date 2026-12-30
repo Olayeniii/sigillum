@@ -50,3 +50,17 @@ test('canonical payload is deterministic and memo anchors its hash', async () =>
   assert.equal(sealMemo(REAL_EXAMPLE_POOL, hash), `sigillum:v1:${REAL_EXAMPLE_POOL}:${hash}`);
   assert.equal(await sha256Hex('abc'), 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
 });
+
+test('anchored seal link carries tx only when signature is valid', async () => {
+  const { extractSealMemo, anchorTxUrl, isValidSignature } = await import('../src/lib/seal.ts');
+  const sig = '5'.repeat(88);
+  assert.ok(isValidSignature(sig));
+  assert.ok(sealPath(REAL_EXAMPLE_POOL, claims, sig).includes(`tx=${sig}`));
+  assert.ok(!sealPath(REAL_EXAMPLE_POOL, claims, 'not-a-sig').includes('tx='));
+  assert.equal(anchorTxUrl(sig), `https://solscan.io/tx/${sig}`);
+  const hash = 'a'.repeat(64);
+  const memo = sealMemo(REAL_EXAMPLE_POOL, hash);
+  assert.equal(extractSealMemo([`Program log: Memo (len 124): "${memo}"`], REAL_EXAMPLE_POOL), memo);
+  assert.equal(extractSealMemo([`Program log: "${memo}"`], 'OtherPool1111111111111111111111111111111'), null);
+  assert.equal(extractSealMemo([], REAL_EXAMPLE_POOL), null);
+});
